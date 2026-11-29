@@ -1,0 +1,36 @@
+{
+  "tag": "v3.30.3-ws2ch.1",
+  "version": "3.30.3-ws2ch.1",
+  "board": "Waveshare ESP32-S3-CAN-2CH (and -2CH-U)",
+  "fqbn": "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBoot=cdc,PSRAM=opi,LoopCore=1,EventsCore=1",
+  "arduino_core": "esp32:esp32@3.3.12",
+  "library": "autowp-mcp2515@1.3.1",
+  "flash_size": "16MB",
+  "app_partition": "0x10000 (3MB, dual OTA)",
+  "files": {
+    "T2CAN-ws2ch-v3.30.3-ws2ch.1-en.app.bin": {
+      "bytes": 1712528,
+      "sha256": "7d4b94c032d534c1fae9ef8225daf2c6a8f65884af1e2fa3217890de10b12cad",
+      "purpose": "\u7f51\u9875 OTA / Upload firmware",
+      "offset": "0x10000"
+    },
+    "T2CAN-ws2ch-v3.30.3-ws2ch.1-en.factory.bin": {
+      "bytes": 1778064,
+      "sha256": "2d67ebb32c3b6b9bea714d97270bbf6eb0a912187e8bf2a84b7b2099889024d5",
+      "purpose": "\u9996\u6b21\u70e7\u5f55\u6216\u6551\u7816 / First flash or recovery (0x0)",
+      "offset": "0x0"
+    },
+    "T2CAN-ws2ch-v3.30.3-ws2ch.1-zh.app.bin": {
+      "bytes": 1716208,
+      "sha256": "88d39e5b9579d4b2bbdc880e1841e5e38d4f04b4123e7961cddabec109c62d46",
+      "purpose": "\u7f51\u9875 OTA / Upload firmware",
+      "offset": "0x10000"
+    },
+    "T2CAN-ws2ch-v3.30.3-ws2ch.1-zh.factory.bin": {
+      "bytes": 1781744,
+      "sha256": "70f7f507c841b69dac1e01e0588ff35c21dbf9f7b1382eb81b7f7cd281b411cc",
+      "purpose": "\u9996\u6b21\u70e7\u5f55\u6216\u6551\u7816 / First flash or recovery (0x0)",
+      "offset": "0x0"
+    }
+  }
+}

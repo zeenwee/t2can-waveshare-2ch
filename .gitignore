@@ -1,0 +1,5 @@
+# 本地构建缓存
+build_variants/
+Final-Build/
+__pycache__/
+*.pyc
