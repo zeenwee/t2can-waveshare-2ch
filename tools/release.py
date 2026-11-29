@@ -139,6 +139,8 @@ REQUIRED_STRINGS = (
     b"/api/tlssc-replay/status", # replay diagnostics route
     b"pending-verify",           # OTA rollback state machine
     b"webLoopMaxGapMs",          # web task loop-health diagnostics
+    b"/api/fwupdate/status",     # update-check route registered
+    b"too many redirects",       # release-asset redirect chain is followed
     b"v3.30.3-ws2ch.4",          # this release's version string
 )
 

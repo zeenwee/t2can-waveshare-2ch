@@ -423,8 +423,12 @@ static bool fwUpdateRunCheck(String *errorOut) {
 // The SHA-256 in the asset metadata is verified while streaming, so a
 // truncated or substituted download is rejected before the bootloader can
 // ever see it.
-static bool fwUpdateInstallStream(const FwUpdateAsset &asset, String *errorOut) {
-  const String url = asset.url;
+// NetworkClientSecure does not follow redirects. GitHub answers a release
+// download with 302 to a "release-assets" host, so the caller resolves the
+// Location header and this function performs exactly one request per URL.
+static bool fwUpdateInstallOnce(const String &url, const FwUpdateAsset &asset,
+                                String *errorOut, String *redirectOut) {
+  redirectOut->remove(0);
   const int schemeEnd = url.indexOf("://");
   if (schemeEnd <= 0 || url.substring(0, schemeEnd) != "https") {
     if (errorOut) *errorOut = "asset URL is not https";
@@ -478,6 +482,27 @@ static bool fwUpdateInstallStream(const FwUpdateAsset &asset, String *errorOut) 
   }
   const int sp1 = headers.indexOf(' ');
   const int status = sp1 > 0 ? headers.substring(sp1 + 1, sp1 + 4).toInt() : 0;
+  if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+    client.stop();
+    const String lower = headers;
+    int at = lower.indexOf("Location: ");
+    if (at < 0) at = lower.indexOf("location: ");
+    if (at < 0) {
+      if (errorOut) *errorOut = "redirect without Location";
+      return false;
+    }
+    at += 10;
+    int eol = lower.indexOf("\r\n", at);
+    if (eol < 0) eol = lower.indexOf("\n", at);
+    if (eol < 0) eol = lower.length();
+    *redirectOut = lower.substring(at, eol);
+    redirectOut->trim();
+    if (!redirectOut->startsWith("http")) {
+      if (errorOut) *errorOut = "redirect is not absolute";
+      return false;
+    }
+    return false;
+  }
   if (status != 200) {
     client.stop();
     if (errorOut) *errorOut = String("download HTTP ") + status;
@@ -588,6 +613,21 @@ static bool fwUpdateInstallStream(const FwUpdateAsset &asset, String *errorOut) 
     return false;
   }
   return true;
+}
+
+static bool fwUpdateInstallStream(const FwUpdateAsset &asset, String *errorOut) {
+  String url = asset.url;
+  String redirect;
+  // Two hops is what GitHub actually uses (github.com -> release-assets host);
+  // a third is refused rather than followed blindly.
+  for (uint8_t hop = 0; hop < 3; ++hop) {
+    if (fwUpdateInstallOnce(url, asset, errorOut, &redirect)) return true;
+    if (!redirect.length()) return false;
+    url = redirect;
+    redirect = "";
+  }
+  if (errorOut) *errorOut = "too many redirects";
+  return false;
 }
 
 static bool fwUpdateInstall(const String &tag, String *errorOut) {
