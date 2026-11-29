@@ -143,10 +143,24 @@ def build_copy(lang: str) -> dict:
     }
 
 
-def render(lang: str, version: str, rows: list[dict], icons) -> str:
+def render(lang: str, version: str, rows: list[dict], icons, upstream: str) -> str:
     c = build_copy(lang)
     zh = lang == "zh"
     labels = GROUP_LABEL[lang]
+
+    # The update checker is not a settings row, so it is not discovered from
+    # dashboard_source.html; list it explicitly so the showcase matches the
+    # panel users actually see.
+    rows = rows + [{
+        "key": "panelFwUpdate",
+        "icon": "ota",
+        "title": "检查更新" if zh else "Check for updates",
+        "desc": ("读取发布信息并校验 SHA-256；安装前先停 CAN，默认不自动检查。"
+                 if zh else
+                 "Reads release metadata and verifies SHA-256; stops CAN before "
+                 "installing, and never auto-checks unless enabled."),
+        "group": "system",
+    }]
 
     cards = []
     for g in GROUPS:
@@ -290,9 +304,8 @@ footer a{{color:inherit}}
 
   <footer>
     <p>{board} · ESP32-S3R8 · 16 MB flash · 8 MB PSRAM</p>
-    <p>Upstream: <a href="https://github.com/06066060606060/t2can-universal-unlock">06066060606060/t2can-universal-unlock</a> ·
-       no-reboot: <a href="https://github.com/baicyber/t2can-no-reboot">baicyber/t2can-no-reboot</a> ·
-       GPL-3.0</p>
+    <p><a href="https://github.com/HalfBilt/t2can-waveshare-2ch">HalfBilt/t2can-waveshare-2ch</a> · <a href="https://halfbilt.github.io/t2can-waveshare-2ch/">installer &amp; demo</a> · GPL-3.0</p>
+    <p class="muted">Upstream: {upstream} · no-reboot idea <a href="https://github.com/baicyber/t2can-no-reboot">baicyber/t2can-no-reboot</a></p>
     <p>{note_demo}</p>
   </footer>
 </main>
@@ -305,8 +318,9 @@ footer a{{color:inherit}}
         stability_h=c["stability_h"], honest_h=c["honest_h"], board=c["board"],
         note_demo=c["note_demo"], version=version, cards="\n".join(cards),
         wiring=wiring, stability=stability, honest=honest,
-        wifi=WIFI_ZH if zh else WIFI_EN)
-
+        wifi=WIFI_ZH if zh else WIFI_EN,
+        upstream=("<a href=\"https://github.com/06066060606060/" + upstream
+                  + "\">06066060606060/" + upstream + "</a>"))
 
 WIFI_ZH = ('<div class="card"><p>模块照旧开自己的热点，同时可以加入一个 2.4 GHz 网络'
            '（家里路由、车机热点、手机热点都行）。连上以后手机留在同一网络里，'
@@ -322,15 +336,25 @@ WIFI_EN = ('<div class="card"><p>The module still broadcasts its own hotspot and
            'exists.</p></div>')
 
 
+def upstream_slug() -> str:
+    """Repository name shown in the "About" panel, reused for the footer."""
+    text = (ROOT / "dashboard_source.html").read_text(encoding="utf-8")
+    m = re.search(r'github\.com/06066060606060/([A-Za-z0-9_.-]+)', text)
+    if not m:
+        raise SystemExit("upstream repository name not found in dashboard source")
+    return m.group(1)
+
+
 def main() -> None:
     version = re.search(r'#define FW_VERSION "v([^"]+)"',
                         (ROOT / "T2CAN-Universal-v3.30.3-LP_YL.ino").read_text(
                             encoding="utf-8")).group(1)
+    upstream = upstream_slug()
     icons = theme_icons()
     OUT.mkdir(parents=True, exist_ok=True)
     for lang, name in (("zh", "index.html"), ("en", "index-en.html")):
         rows = load_rows(lang)
-        page = render(lang, version, rows, icons)
+        page = render(lang, version, rows, icons, upstream)
         (OUT / name).write_text(page, encoding="utf-8")
         print(f"{name}: {len(rows)} rows, {len(page)} bytes")
 

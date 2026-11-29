@@ -37,6 +37,7 @@
 #error "USB CAN logger requires Hardware CDC and JTAG with CDC on boot"
 #endif
 #include "index_html.h"
+#include "fw_lang.h"
 #include "lab_fonts.h"
 #include "dashboard_icon.h"
 #include "vehicle_profile.h"
@@ -66,7 +67,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.30.3-ws2ch.3"
+#define FW_VERSION "v3.30.3-ws2ch.4"
 
 #include "continuous_ap_fsm_pure.h"
 #include "ota_rollback.h"
@@ -82,11 +83,12 @@
 #include "tlssc_replay.h"
 #include "can_busoff_persistence.h"
 #include "vehicle_logic.h"
+#include "update_check.h"
 #include "continuous_ap_runtime.h"
 #include "preheat_runtime.h"
 #include "captive_portal.h"
-#include "web_api.h"
 #include "can_runtime.h"
+#include "web_api.h"
 #include "can_usb_logger_task.h"
 
 void setup() {

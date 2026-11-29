@@ -49,7 +49,7 @@
 ## 下载与刷写
 
 - 网页刷写（推荐，Chrome / Edge）：仓库 Pages 上的安装器，或 `web/` 目录
-- 线刷整片：`esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.3-zh.factory.bin`
+- 线刷整片：`esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.4-zh.factory.bin`
 - 已有网络时 OTA：控制面板 → 固件更新 → 上传 `...-zh.app.bin`
 
 每个产物的 SHA-256 见 `dist/manifest.json`。

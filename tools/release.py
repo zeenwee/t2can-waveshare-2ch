@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "tools" / "build_dashboard.py"
-VERSION = "3.30.3-ws2ch.3"
+VERSION = "3.30.3-ws2ch.4"
 RELEASE_TAG = f"v{VERSION}"
 FQBN = (
     "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,"
@@ -58,7 +58,8 @@ def dashboard_variants() -> dict[str, Path]:
     return {"en": out / "index_html_en.h", "zh-CN": out / "index_html_zh-CN.h"}
 
 
-def compile_variant(lang: str, header: Path, cli: Path, out_dir: Path) -> Path:
+def compile_variant(lang: str, header: Path, cli: Path, out_dir: Path,
+                    config_dir: Path | None = None) -> Path:
     """Compile one language variant into its own sketch copy (index_html.h swapped)."""
     # Arduino CLI requires the sketch directory to be named after the .ino file.
     ino = next(ROOT.glob("*.ino"))
@@ -73,14 +74,26 @@ def compile_variant(lang: str, header: Path, cli: Path, out_dir: Path) -> Path:
         ),
     )
     shutil.copyfile(header, stage / "index_html.h")
+    # The updater picks its release asset by language, so the language has to
+    # be compiled in next to the dashboard it matches.
+    asset_suffix = "zh" if lang == "zh-CN" else lang
+    (stage / "fw_lang.h").write_text(
+        "#pragma once\n"
+        f'#define FW_LANG_SUFFIX "{asset_suffix}"\n',
+        encoding="utf-8",
+    )
     build = out_dir / f"build-{lang}"
-    run([
-        cli, "compile",
+    cmd = [cli]
+    if config_dir is not None:
+        cmd += ["--config-dir", config_dir]
+    cmd += [
+        "compile",
         "--fqbn", FQBN,
         "--build-property", f"compiler.cpp.extra_flags={EXTRA_FLAGS}",
         "--output-dir", build,
         stage,
-    ])
+    ]
+    run(cmd)
     apps = list(build.glob("*.ino.bin"))
     if len(apps) != 1:
         raise SystemExit(f"{lang}: expected exactly one app .bin, got {apps}")
@@ -126,7 +139,7 @@ REQUIRED_STRINGS = (
     b"/api/tlssc-replay/status", # replay diagnostics route
     b"pending-verify",           # OTA rollback state machine
     b"webLoopMaxGapMs",          # web task loop-health diagnostics
-    b"v3.30.3-ws2ch.3",          # this release's version string
+    b"v3.30.3-ws2ch.4",          # this release's version string
 )
 
 
@@ -162,12 +175,15 @@ def main() -> int:
     ap.add_argument("--arduino-cli", required=True)
     ap.add_argument("--esptool", required=True)
     ap.add_argument("--boot-app0", required=True)
+    ap.add_argument("--arduino-config-dir", default=None)
     ap.add_argument("--out", default=str(ROOT / "dist"))
     args = ap.parse_args()
 
     cli = Path(args.arduino_cli).resolve()
     esptool = Path(args.esptool).resolve()
     boot_app0 = Path(args.boot_app0).resolve()
+    config_dir = (Path(args.arduino_config_dir).resolve()
+                  if args.arduino_config_dir else None)
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
@@ -186,7 +202,7 @@ def main() -> int:
     }
 
     for lang in ("en", "zh-CN"):
-        app = compile_variant(lang, headers[lang], cli, work)
+        app = compile_variant(lang, headers[lang], cli, work, config_dir)
         verify_image(app.parent, app)
         suffix = "zh" if lang == "zh-CN" else "en"
         app_dest = out / f"T2CAN-ws2ch-v{VERSION}-{suffix}.app.bin"

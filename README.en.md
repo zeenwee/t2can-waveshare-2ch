@@ -45,18 +45,22 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 
 ## Flashing
 
-### Look before you flash
+### Dashboard, demo and update check
 
-The dashboard was rebuilt with an iOS-style grouped layout: white cards with tinted
-icon tiles, two-column feature cards on Home, a floating tab bar, and a
-`All / Assist / Lane & steering / R79 / Body & climate / Lab / System` filter strip on
-Settings that only hides rows — it never changes a setting.
+The dashboard uses an iOS-style grouped layout, with a settings filter strip
+(`All / Assist / Lane & steering / R79 / Body & climate / Lab / System`) that only
+hides rows and never changes a value.
 
-The Pages site also hosts `demo/` (feature overview) and `demo/dashboard.html`
-(offline console). Both are pure front-end mocks and never contact a device.
+`demo/` (feature overview) and `demo/dashboard.html` (offline console) are pure
+front-end mocks on the Pages site, so the UI can be inspected before flashing.
 
-> The restyle is one appended `<style>` block. Remove it and the previous look returns;
-> no element id, route or event handler was touched.
+**Check for updates** lives under Settings → Firmware Update. `Check now` only
+reads release metadata; `Install update` stops CAN first, verifies size and
+SHA-256 while streaming, and reboots only on a match. The daily check is off by
+default and needs a joined 2.4 GHz network.
+
+The About page now lists this repository first, the site/demo second, and
+upstream as a note.
 
 - Browser (Chrome / Edge): the installer on the repository Pages site, or the `web/` folder
 - Full image: `esptool.py --chip esp32s3 -p <COM> write_flash 0x0 ...-en.factory.bin`

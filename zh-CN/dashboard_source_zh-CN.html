@@ -1384,10 +1384,17 @@ body.t2-2027 .navbtn[data-page="settings"]::before{background-image:url("data:im
 </div></section>
 <section class="panel" id="panelAbout"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">关于</div>
 <section class="card"><div class="listrow"><div><div class="listkey">固件版本：</div><strong id="sysFw">—</strong></div></div>
-<div class="listrow"><div style="min-width:0"><div class="listkey">源代码：</div><a href="https://github.com/06066060606060/t2can-universal-unlock" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">https://github.com/06066060606060/t2can-universal-unlock</a></div></div>
+<div class="listrow"><div style="min-width:0"><div class="listkey">本固件项目</div><a href="https://github.com/HalfBilt/t2can-waveshare-2ch" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">github.com/HalfBilt/t2can-waveshare-2ch</a></div></div><div class="listrow"><div style="min-width:0"><div class="listkey">网站 / 在线演示</div><a href="https://halfbilt.github.io/t2can-waveshare-2ch/" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">halfbilt.github.io/t2can-waveshare-2ch</a></div></div><div class="listrow"><div style="min-width:0"><div class="listkey">上游项目</div><a href="https://github.com/06066060606060/t2can-universal-unlock" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">06066060606060/t2can-universal-unlock</a><div class="listdesc">免重启思路：baicyber/t2can-no-reboot · 协议 GPL-3.0</div></div></div>
 <div class="listrow"><div style="min-width:0"><div class="listkey">项目 Discord：</div><a href="https://discord.gg/u8AvvVbJSm" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">https://discord.gg/u8AvvVbJSm</a></div></div></section></div></section>
 <section class="panel" id="panelOta"><div class="panelin"><div class="paneltop"><button aria-label="返回" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">设置</div></div><div class="panelHero">固件更新</div><div class="panelSub">上传 Arduino 应用程序 .bin 文件。刷写成功后，T-2CAN 会自动重启。</div>
 <section class="card"><div class="ota"><div class="otaFileRow"><input accept=".bin,application/octet-stream" aria-label="固件 .bin 文件" class="otaFileInput" id="otaFile" tabindex="-1" type="file"/><button aria-controls="otaFile" class="otaFileButton" id="otaChooseFile" type="button">选择 .bin 文件</button><span aria-live="polite" class="otaFileName" id="otaFileName">未选择文件</span></div><button class="btn primary full" id="otaUpload">上传并刷写</button><div class="progress" id="otaProgress"><i id="otaBar"></i></div><div class="otaMsg" id="otaMsg">请选择要上传的固件文件。</div></div></section>
+<section class="card"><div class="ota"><div class="listrow" style="padding:0"><div style="min-width:0"><div class="listkey">检查更新</div><div class="listdesc" id="fwUpdDesc">通过已加入的 Wi-Fi 读取发布信息。点“安装”之前不会下载任何东西。</div></div></div>
+<div class="otaFileRow"><button class="otaFileButton" id="fwUpdCheck" type="button">立即检查</button><span class="otaFileName" id="fwUpdLatest">尚未检查</span></div>
+<div class="otaFileRow"><label class="warningConfirm" style="margin:0"><input id="fwUpdAuto" type="checkbox"/><span>每天自动检查一次</span></label></div>
+<button class="btn primary full" id="fwUpdInstall" disabled>安装更新</button>
+<div class="progress" id="fwUpdProgress"><i id="fwUpdBar"></i></div>
+<div class="otaMsg" id="fwUpdMsg">下载时会校验大小和 SHA-256，然后重启。请停车时安装；安装前会先停 CAN。</div>
+</div></section>
 </div></section>
 <div aria-modal="true" class="warningModal fullDanger" id="restoreWarningModal" role="dialog">
 <div class="warningCard"><div class="warningIcon">!</div><div class="warningTitle">危险 — TLSSC 恢复</div><div class="warningLead">TLSSC 恢复覆盖可能导致封禁</div><div class="warningText">启用 TLSSC 恢复前，请确认你已了解此风险。</div><label class="warningConfirm"><input id="restoreConfirmCheck" type="checkbox"/><span>我已了解上述警告。</span></label><div class="warningBtns"><button class="warningBtn" id="cancelRestoreEnable">取消</button><button class="warningBtn danger" disabled="" id="confirmRestoreEnable">我已了解 — 启用恢复</button></div></div>
@@ -1928,6 +1935,31 @@ $('otaUpload').onclick=async()=>{
  x.onload=()=>{let d=null;try{d=JSON.parse(x.responseText)}catch(e){}if(x.status===200&&d&&d.ok===true){bar.style.width='100%';msg.textContent="刷写成功 · 正在重启";otaUiPhase='rebooting';setConn(true);waitForT2CanReconnect({title:"OTA 完成 · 正在重启",sub:"固件更新成功。正在等待 T-2CAN Wi-Fi 恢复。\n控制面板将自动返回首页。",minWaitMs:2800,otaSuccess:true})}else{const detail=otaFailureDetail(d);otaFail(detail?"OTA 失败 · "+detail:"OTA 失败 · 响应无效或未成功")}};
  x.onerror=()=>transportFail("上传错误");x.onabort=()=>transportFail("上传已取消");x.ontimeout=()=>transportFail("上传超时");x.send(fd);
 };
+// ── 固件更新检查 ─────────────────────────────────────────────
+let fwUpdBusy=false,fwUpdTimer=null;
+function fwUpdSet(text,kind){const m=$('fwUpdMsg');if(!m)return;m.textContent=text;m.style.color=kind==='bad'?'var(--red,#FF3B30)':kind==='ok'?'var(--green,#34C759)':''}
+function fwUpdRender(d){if(!d)return;const latest=$('fwUpdLatest'),btn=$('fwUpdInstall'),bar=$('fwUpdBar'),pr=$('fwUpdProgress');
+ if(d.auto!==undefined&&$('fwUpdAuto'))$('fwUpdAuto').checked=!!d.auto;
+ if(d.state==='downloading'||d.state==='preparing'){fwUpdBusy=true;pr.classList.add('show');const p=d.installTotal?Math.round(d.installBytes/d.installTotal*100):0;bar.style.width=p+'%';fwUpdSet('正在下载 '+p+'%','');btn.disabled=true;latest.textContent=d.installTag||'—';return}
+ if(d.state==='done'||d.state==='committing'){fwUpdSet('已安装，正在重启','ok');return}
+ if(d.state==='failed'){fwUpdBusy=false;pr.classList.remove('show');fwUpdSet('安装失败 · '+(d.installError||'未知错误'),'bad');btn.disabled=false}
+ if(!d.checked){latest.textContent=d.error?'检查失败 · '+d.error:'尚未检查';btn.disabled=true;return}
+ latest.textContent=d.latest+(d.newer?' · 有新版本':' · 已是最新');
+ btn.disabled=fwUpdBusy||!d.newer||!d.autoInstallable;
+ if(d.newer)fwUpdSet('发现新版本 '+d.latest+'（约 '+Math.round((d.assetBytes||0)/1024)+' KB）。','ok');
+ else fwUpdSet('当前已是最新版本。','')
+}
+async function fwUpdPoll(){try{const r=await fetch('/api/fwupdate/status',{cache:'no-store'});fwUpdRender(await r.json())}catch(e){}}
+async function fwUpdCheck(){if(fwUpdBusy)return;const m=$('fwUpdMsg');m.textContent='正在检查…';try{const r=await fetch('/api/fwupdate/check',{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d?.error||('HTTP '+r.status));await fwUpdPoll()}catch(e){fwUpdSet('检查失败 · '+(e?.message||'未知错误'),'bad')}}
+async function fwUpdInstall(){if(fwUpdBusy)return;if(!confirm('现在安装更新？\n\n会先停 CAN，校验镜像后再重启。请保持车辆停放。'))return;
+ fwUpdBusy=true;$('fwUpdInstall').disabled=true;$('fwUpdProgress').classList.add('show');fwUpdSet('开始下载…','');
+ try{const r=await fetch('/api/fwupdate/install',{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d?.error||('HTTP '+r.status));
+  fwUpdTimer=setInterval(fwUpdPoll,2000);waitForT2CanReconnect({title:'正在更新固件',sub:'已停 CAN，正在校验并重启。\n模块回来后页面会自动恢复。',minWaitMs:20000,otaSuccess:true})}
+ catch(e){fwUpdBusy=false;$('fwUpdProgress').classList.remove('show');fwUpdSet('安装失败 · '+(e?.message||'未知错误'),'bad');$('fwUpdInstall').disabled=false}}
+if($('fwUpdCheck')){$('fwUpdCheck').onclick=fwUpdCheck;$('fwUpdInstall').onclick=fwUpdInstall;}
+if($('fwUpdAuto'))$('fwUpdAuto').onchange=async e=>{const on=e.target.checked;try{const r=await fetch('/api/fwupdate/auto?enabled='+(on?'1':'0'),{method:'POST'});if(!r.ok)throw new Error('save failed')}catch(x){e.target.checked=!on;alert('自动检查设置保存失败。')}};
+if($('fwUpdLatest'))fwUpdPoll();
+
 
 let pageSnapshotBusy=false;
 async function fetchPageSnapshot(group){if(pageSnapshotBusy)return null;pageSnapshotBusy=true;try{return await jget('/api/snapshot?groups='+encodeURIComponent(group))}catch(e){return null}finally{pageSnapshotBusy=false}}

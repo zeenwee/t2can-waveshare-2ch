@@ -65,7 +65,7 @@ Party CAN（2/3）不接。
 ### 方式 B：整片镜像线刷
 
 ```
-esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.3-zh.factory.bin
+esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.4-zh.factory.bin
 ```
 
 ### 方式 C：已能上网时 OTA
@@ -159,17 +159,20 @@ ESP32-P4 那套（`VictorHall6055/P4can-universal-noreboot-plus` 的 `p4_uplink.
 
 ## 七、稳定性设计（这一版新增）
 
-### 界面与在线演示
+### 界面、在线演示与更新检查
 
-控制面板改成 iOS 分组卡片风格：设置页是白卡片 + 彩色图标块，首页功能项是两列卡片，
-底部导航是悬浮胶囊。设置页顶部多了一排
+控制面板是 iOS 分组卡片风格；设置页顶部有
 `全部 / 驾驶辅助 / 变道与转向 / R79 解锁 / 车身与舒适 / 实验室 / 系统` 筛选条，
-只是隐藏行，不改任何设置值。
+只隐藏行，不改任何设置值。
 
-不想先刷机也可以看界面：GitHub Pages 上有 **`demo/` 功能总览**与
-**`demo/dashboard.html` 离线控制台**。两个都是纯前端 mock，不连接任何设备。
+不刷机也能先看：GitHub Pages 上的 `demo/`（功能总览）与
+`demo/dashboard.html`（离线控制台），都是纯前端 mock。
 
-> 主题只是一个追加的 `<style>` 块，删除即回到原版外观；元素 id、路由与事件处理器一个没动。
+**在线更新检查**在 设置 → 固件更新：`立即检查` 只读发布信息、不下载；
+`安装更新` 会先停 CAN，边下载边校验 SHA-256，核对通过才重启。
+每日自动检查默认关闭，需要先加入一个 2.4 GHz 网络（家里路由 / 车机热点 / 手机热点）。
+
+“关于”页顺序是本固件项目 → 网站 / 在线演示 → 上游备注。
 
 ### OTA 回滚
 

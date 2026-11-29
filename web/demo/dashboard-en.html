@@ -993,6 +993,10 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
     if(path.startsWith('/api/s3xy/device/action')){const device=s3xy.devices[Number(params.get('slot')||0)];if(device)device[params.get('gesture')+'Action']=params.get('action');return send({ok:true});}
     if(path.startsWith('/api/lab/driver-window/'))return send({ok:true,supported:model!==6&&topology===2,available:topology===2,pending:false,framesSent:0,requests:0,completed:0,txOk:0,txFail:0,blocked:0,availability:'READY',lastResult:'DEMO'});
     if(path==='/api/nag/h-profile/stats')return send({ok:true,config:{},presets:[],editable:true});
+    if(path==='/api/fwupdate/status')return send({current:'3.30.3-ws2ch.4 DEMO',repo:'HalfBilt/t2can-waveshare-2ch',auto:false,checked:true,latest:'v3.30.3-ws2ch.4',error:'',checkedAgeMs:65000,newer:false,autoInstallable:true,assetBytes:1896368,state:'idle',installTag:'',installError:'',installBytes:0,installTotal:0});
+    if(path==='/api/fwupdate/check')return send({ok:true,current:'3.30.3-ws2ch.4 DEMO',latest:'v3.30.3-ws2ch.4',newer:false,autoInstallable:true,error:''});
+    if(path==='/api/fwupdate/auto')return send({ok:true,auto:true});
+    if(path==='/api/fwupdate/install')return send({ok:false,error:'demo build: flashing is disabled'});
     if(path==='/api/ota/status')return send({ok:true,busy:false,state:'IDLE'});
     if(path==='/api/sys'||path==='/api/system/stats')return send({fwVersion:'3.30.0 DEMO',uptime:125000,freeHeap:180000});
     if(/\.(csv|txt|bin)$/.test(path))return new Response(path.endsWith('.csv')?'timestamp,bus,id,data\n0,DEMO,0x339,0000000000000000\n':'Offline demo — no vehicle data',{status:200});
@@ -1599,10 +1603,17 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 </div></section>
 <section class="panel" id="panelAbout"><div class="panelin"><div class="paneltop"><button aria-label="Back" class="backbtn"><svg aria-hidden="true" class="backIcon" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">Settings</div></div><div class="panelHero">About</div>
 <section class="card"><div class="listrow"><div><div class="listkey">Firmware Version:</div><strong id="sysFw">—</strong></div></div>
-<div class="listrow"><div style="min-width:0"><div class="listkey">Source Code:</div><a href="https://github.com/06066060606060/t2can-universal-unlock" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">https://github.com/06066060606060/t2can-universal-unlock</a></div></div>
+<div class="listrow"><div style="min-width:0"><div class="listkey">This firmware</div><a href="https://github.com/HalfBilt/t2can-waveshare-2ch" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">github.com/HalfBilt/t2can-waveshare-2ch</a></div></div><div class="listrow"><div style="min-width:0"><div class="listkey">Site / live demo</div><a href="https://halfbilt.github.io/t2can-waveshare-2ch/" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">halfbilt.github.io/t2can-waveshare-2ch</a></div></div><div class="listrow"><div style="min-width:0"><div class="listkey">Upstream</div><a href="https://github.com/06066060606060/t2can-universal-unlock" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">06066060606060/t2can-universal-unlock</a><div class="listdesc">No-reboot idea: baicyber/t2can-no-reboot &middot; GPL-3.0</div></div></div>
 <div class="listrow"><div style="min-width:0"><div class="listkey">Project Discord:</div><a href="https://discord.gg/u8AvvVbJSm" target="_blank" rel="noopener noreferrer" style="overflow-wrap:anywhere">https://discord.gg/u8AvvVbJSm</a></div></div></section></div></section>
 <section class="panel" id="panelOta"><div class="panelin"><div class="paneltop"><button aria-label="Back" class="backbtn"><svg aria-hidden="true" class="backIcon" viewbox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg></button><div class="paneltitle">Settings</div></div><div class="panelHero">Firmware Update</div><div class="panelSub">Upload an Arduino application .bin. T-2CAN reboots automatically after a successful flash.</div>
 <section class="card"><div class="ota"><div class="otaFileRow"><input accept=".bin,application/octet-stream" aria-label="Firmware .bin file" class="otaFileInput" id="otaFile" tabindex="-1" type="file"/><button aria-controls="otaFile" class="otaFileButton" id="otaChooseFile" type="button">Choose .bin file</button><span aria-live="polite" class="otaFileName" id="otaFileName">No file selected</span></div><button class="btn primary full" id="otaUpload">Upload &amp; Flash</button><div class="progress" id="otaProgress"><i id="otaBar"></i></div><div class="otaMsg" id="otaMsg">Choose a firmware file to upload.</div></div></section>
+<section class="card"><div class="ota"><div class="listrow" style="padding:0"><div style="min-width:0"><div class="listkey">Check for updates</div><div class="listdesc" id="fwUpdDesc">Reads the release feed over the uplink. Nothing is downloaded until you press install.</div></div></div>
+<div class="otaFileRow"><button class="otaFileButton" id="fwUpdCheck" type="button">Check now</button><span class="otaFileName" id="fwUpdLatest">Not checked</span></div>
+<div class="otaFileRow"><label class="warningConfirm" style="margin:0"><input id="fwUpdAuto" type="checkbox"/><span>Check once a day automatically</span></label></div>
+<button class="btn primary full" id="fwUpdInstall" disabled>Install update</button>
+<div class="progress" id="fwUpdProgress"><i id="fwUpdBar"></i></div>
+<div class="otaMsg" id="fwUpdMsg">The device verifies size and SHA-256 before rebooting. Install only while parked; it stops CAN first.</div>
+</div></section>
 </div></section>
 <div aria-modal="true" class="warningModal fullDanger" id="restoreWarningModal" role="dialog">
 <div class="warningCard"><div class="warningIcon">!</div><div class="warningTitle">DANGER — TLSSC RESTORE</div><div class="warningLead">TLSSC restore override can result in a ban</div><div class="warningText">Confirm that you understand this risk before enabling TLSSC Restore.</div><label class="warningConfirm"><input id="restoreConfirmCheck" type="checkbox"/><span>I understand the warning above.</span></label><div class="warningBtns"><button class="warningBtn" id="cancelRestoreEnable">Cancel</button><button class="warningBtn danger" disabled="" id="confirmRestoreEnable">I Understand — Enable Restore</button></div></div>
@@ -2135,6 +2146,31 @@ $('otaUpload').onclick=async()=>{
  x.onload=()=>{let d=null;try{d=JSON.parse(x.responseText)}catch(e){}if(x.status===200&&d&&d.ok===true){bar.style.width='100%';msg.textContent='Flash successful · rebooting';otaUiPhase='rebooting';setConn(true);waitForT2CanReconnect({title:'OTA Complete · Rebooting',sub:'Firmware update succeeded. Waiting for T-2CAN Wi-Fi to return.\nThe dashboard will reopen at HOME automatically.',minWaitMs:2800,otaSuccess:true})}else{const detail=otaFailureDetail(d);otaFail(detail?'OTA failed · '+detail:'OTA failed · invalid or unsuccessful response')}};
  x.onerror=()=>transportFail('Upload error');x.onabort=()=>transportFail('Upload cancelled');x.ontimeout=()=>transportFail('Upload timed out');x.send(fd);
 };
+// ── Firmware update check ─────────────────────────────────────
+let fwUpdBusy=false,fwUpdTimer=null;
+function fwUpdSet(text,kind){const m=$('fwUpdMsg');if(!m)return;m.textContent=text;m.style.color=kind==='bad'?'var(--red,#FF3B30)':kind==='ok'?'var(--green,#34C759)':''}
+function fwUpdRender(d){if(!d)return;const latest=$('fwUpdLatest'),btn=$('fwUpdInstall'),bar=$('fwUpdBar'),pr=$('fwUpdProgress');
+ if(d.auto!==undefined&&$('fwUpdAuto'))$('fwUpdAuto').checked=!!d.auto;
+ if(d.state==='downloading'||d.state==='preparing'){fwUpdBusy=true;pr.classList.add('show');const p=d.installTotal?Math.round(d.installBytes/d.installTotal*100):0;bar.style.width=p+'%';fwUpdSet('Downloading '+p+'%','');btn.disabled=true;latest.textContent=d.installTag||'—';return}
+ if(d.state==='done'||d.state==='committing'){fwUpdSet('Installed · rebooting','ok');return}
+ if(d.state==='failed'){fwUpdBusy=false;pr.classList.remove('show');fwUpdSet('Install failed · '+(d.installError||'unknown'),'bad');btn.disabled=false}
+ if(!d.checked){latest.textContent=d.error?'Check failed · '+d.error:'Not checked';btn.disabled=true;return}
+ latest.textContent=d.latest+(d.newer?' · newer':' · up to date');
+ btn.disabled=fwUpdBusy||!d.newer||!d.autoInstallable;
+ if(d.newer)fwUpdSet('Release '+d.latest+' is available ('+Math.round((d.assetBytes||0)/1024)+' KB).','ok');
+ else fwUpdSet('You are on the latest release.','')
+}
+async function fwUpdPoll(){try{const r=await fetch('/api/fwupdate/status',{cache:'no-store'});fwUpdRender(await r.json())}catch(e){}}
+async function fwUpdCheck(){if(fwUpdBusy)return;const m=$('fwUpdMsg');m.textContent='Checking…';try{const r=await fetch('/api/fwupdate/check',{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d?.error||('HTTP '+r.status));await fwUpdPoll()}catch(e){fwUpdSet('Check failed · '+(e?.message||'unknown'),'bad')}}
+async function fwUpdInstall(){if(fwUpdBusy)return;if(!confirm('Install the update now?\n\nCAN stops first, the image is verified, then T-2CAN reboots. Keep the car parked.'))return;
+ fwUpdBusy=true;$('fwUpdInstall').disabled=true;$('fwUpdProgress').classList.add('show');fwUpdSet('Starting download…','');
+ try{const r=await fetch('/api/fwupdate/install',{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d?.error||('HTTP '+r.status));
+  fwUpdTimer=setInterval(fwUpdPoll,2000);waitForT2CanReconnect({title:'Updating firmware',sub:'CAN stopped, image verified, rebooting.\nThe dashboard reopens when T-2CAN is back.',minWaitMs:20000,otaSuccess:true})}
+ catch(e){fwUpdBusy=false;$('fwUpdProgress').classList.remove('show');fwUpdSet('Install failed · '+(e?.message||'unknown'),'bad');$('fwUpdInstall').disabled=false}}
+if($('fwUpdCheck')){$('fwUpdCheck').onclick=fwUpdCheck;$('fwUpdInstall').onclick=fwUpdInstall;}
+if($('fwUpdAuto'))$('fwUpdAuto').onchange=async e=>{const on=e.target.checked;try{const r=await fetch('/api/fwupdate/auto?enabled='+(on?'1':'0'),{method:'POST'});if(!r.ok)throw new Error('save failed')}catch(x){e.target.checked=!on;alert('Could not save the auto-check setting.')}};
+if($('fwUpdLatest'))fwUpdPoll();
+
 
 let pageSnapshotBusy=false;
 async function fetchPageSnapshot(group){if(pageSnapshotBusy)return null;pageSnapshotBusy=true;try{return await jget('/api/snapshot?groups='+encodeURIComponent(group))}catch(e){return null}finally{pageSnapshotBusy=false}}

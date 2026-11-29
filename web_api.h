@@ -1859,6 +1859,117 @@ static String wifiApStatusJson() {
   return j;
 }
 
+// ─── Firmware update check ───────────────────────────────────
+// Opt-in: the device only talks to GitHub when the user asks or enabled
+// auto-check. Every handler is short and yields, so the web task keeps its
+// loop budget and CAN stays on its own core.
+static void httpFwUpdateStatus() {
+  server.sendHeader("Cache-Control", "no-store");
+  String j;
+  j.reserve(512);
+  JsonWriterArduino jw(j);
+  jw.string("current", FW_VERSION);
+  jw.string("repo", T2CAN_FW_REPO);
+  jw.boolean("auto", fwUpdateAutoEnabled);
+  jw.boolean("checked", fwUpdateLastOk);
+  jw.string("latest", fwUpdateLastRelease.tag);
+  jw.string("error", fwUpdateLastError);
+  jw.u32("checkedAgeMs", fwUpdateLastCheckMs
+                            ? (uint32_t)(millis() - fwUpdateLastCheckMs)
+                            : 0u);
+  jw.boolean("newer", fwUpdateLastOk &&
+                      fwUpdateIsNewer(fwUpdateLastRelease.tag, FW_VERSION));
+  jw.boolean("autoInstallable", fwUpdateLastOk &&
+                                fwUpdateLastRelease.complete());
+  jw.u32("assetBytes", fwUpdateLastRelease.app.bytes);
+  jw.string("state", fwUpdateStateName());
+  jw.string("installTag", fwUpdateInstallTag);
+  jw.string("installError", fwUpdateInstallError);
+  jw.u32("installBytes", fwUpdateInstallBytes);
+  jw.u32("installTotal", fwUpdateInstallTotal);
+  jw.finish();
+  server.send(200, "application/json", j);
+}
+
+static void httpFwUpdateCheck() {
+  if (WiFi.status() != WL_CONNECTED) {
+    server.send(409, "application/json",
+                "{\"ok\":false,\"error\":\"no uplink; join a Wi-Fi network first\"}");
+    return;
+  }
+  if (otaInProgress || fwUpdateInstallState == FW_UPDATE_DOWNLOADING) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"busy\"}");
+    return;
+  }
+  String err;
+  const bool ok = fwUpdateRunCheck(&err);
+  fwUpdateLastOk = ok;
+  fwUpdateLastError = err;
+  String j;
+  JsonWriterArduino jw(j);
+  jw.boolean("ok", ok);
+  jw.string("current", FW_VERSION);
+  jw.string("latest", fwUpdateLastRelease.tag);
+  jw.boolean("newer", ok && fwUpdateIsNewer(fwUpdateLastRelease.tag, FW_VERSION));
+  jw.boolean("autoInstallable", ok && fwUpdateLastRelease.complete());
+  jw.string("error", err);
+  jw.finish();
+  server.send(ok ? 200 : 502, "application/json", j);
+}
+
+static void httpFwUpdateAuto() {
+  if (!server.hasArg("enabled")) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing enabled\"}");
+    return;
+  }
+  const bool enabled = server.arg("enabled") == "1" ||
+                       server.arg("enabled") == "true";
+  if (!fwUpdatePersistAuto(enabled)) {
+    server.send(500, "application/json", "{\"ok\":false,\"error\":\"NVS write failed\"}");
+    return;
+  }
+  server.send(200, "application/json",
+              String("{\"ok\":true,\"auto\":") + (enabled ? "true" : "false") + "}");
+}
+
+// Install only runs on an explicit request. The download is skipped entirely
+// when the release is not newer, so a stale bookmark cannot downgrade a unit.
+static void httpFwUpdateInstall() {
+  if (WiFi.status() != WL_CONNECTED) {
+    server.send(409, "application/json",
+                "{\"ok\":false,\"error\":\"no uplink; join a Wi-Fi network first\"}");
+    return;
+  }
+  String err;
+  if (!fwUpdateLastOk) {
+    if (!fwUpdateRunCheck(&err)) {
+      fwUpdateLastError = err;
+      server.send(502, "application/json",
+                  String("{\"ok\":false,\"error\":\"") + err + "\"}");
+      return;
+    }
+    fwUpdateLastOk = true;
+  }
+  if (!fwUpdateIsNewer(fwUpdateLastRelease.tag, FW_VERSION)) {
+    server.send(409, "application/json",
+                "{\"ok\":false,\"error\":\"already on latest\"}");
+    return;
+  }
+  if (fwUpdateInstallState == FW_UPDATE_DOWNLOADING) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"busy\"}");
+    return;
+  }
+  const String tag = fwUpdateLastRelease.tag;
+  // Answer before the download starts: the stream keeps the web task busy, and
+  // a browser waiting on the socket would only time out.
+  server.send(202, "application/json",
+              String("{\"ok\":true,\"state\":\"downloading\",\"tag\":\"") + tag + "\"}");
+  delay(50);
+  if (!fwUpdateInstall(tag, &err)) {
+    fwUpdateInstallError = err.length() ? err : "install failed";
+  }
+}
+
 static void httpWifiStatus() {
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", wifiApStatusJson());
@@ -6148,6 +6259,10 @@ static void webTask(void *arg) {
   server.on("/api/wifi/apply", HTTP_POST, httpWifiApply);
   server.on("/api/wifi/sta/apply", HTTP_POST, httpWifiStaApply);
   server.on("/api/wifi/sta/clear", HTTP_POST, httpWifiStaClear);
+  server.on("/api/fwupdate/status", HTTP_GET, httpFwUpdateStatus);
+  server.on("/api/fwupdate/check", HTTP_POST, httpFwUpdateCheck);
+  server.on("/api/fwupdate/auto", HTTP_POST, httpFwUpdateAuto);
+  server.on("/api/fwupdate/install", HTTP_POST, httpFwUpdateInstall);
   server.on("/api/ota/status", HTTP_GET, httpOtaStatus);
   server.on("/update", HTTP_POST, httpOtaFinish, httpOtaUpload);
   server.onNotFound(httpNotFound);
@@ -6268,6 +6383,24 @@ static void webTask(void *arg) {
     if ((uint32_t)(millis() - lastStaServiceMs) >= 1000u) {
       lastStaServiceMs = millis();
       wifiStaService();
+      fwUpdateLoadConfig();
+      // Optional daily check, deliberately off by default. The TLS handshake
+      // can stretch a pass by a second, which is harmless for CAN but not
+      // free; only units whose owner opted in pay for it. A finished download
+      // reboots on a later pass so the HTTP response leaves the socket first.
+      if (fwUpdateAutoEnabled && !otaInProgress &&
+          WiFi.status() == WL_CONNECTED &&
+          (!fwUpdateLastCheckMs ||
+           (uint32_t)(millis() - fwUpdateLastCheckMs) >= 86400000u)) {
+        String ignored;
+        fwUpdateLastOk = fwUpdateRunCheck(&ignored);
+        fwUpdateLastError = ignored;
+      }
+      if (fwUpdateInstallState == FW_UPDATE_DONE) {
+        fwUpdateInstallState = FW_UPDATE_COMMITTING;
+        delay(500);
+        restartT2CanSafely();
+      }
       // The 0x331 replay cache lives in RAM in the CAN task and is only
       // flushed from this task. Flushing it here (not only when the dashboard
       // is open) is what makes the no-reboot feature survive a power cycle
