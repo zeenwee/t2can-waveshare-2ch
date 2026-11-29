@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "tools" / "build_dashboard.py"
-VERSION = "3.30.3-ws2ch.1"
+VERSION = "3.30.3-ws2ch.2"
 RELEASE_TAG = f"v{VERSION}"
 FQBN = (
     "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,"
@@ -126,7 +126,7 @@ REQUIRED_STRINGS = (
     b"/api/tlssc-replay/status", # replay diagnostics route
     b"pending-verify",           # OTA rollback state machine
     b"webLoopMaxGapMs",          # web task loop-health diagnostics
-    b"v3.30.3-ws2ch.1",          # this release's version string
+    b"v3.30.3-ws2ch.2",          # this release's version string
 )
 
 

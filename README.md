@@ -11,6 +11,10 @@
 
 [中文完整教程](README.zh-CN.md) · [X179 接线](docs/WIRING_X179.md) · [0x331 免重启](NO_REBOOT.md) · [变更记录](docs/CHANGELOG.md)
 
+> **Wi-Fi 说明**：这里不是 NAPT 中继。模块作为 STA 加入车机/家里/手机热点，手机连同一个热点，
+> 两边各有外网，模块在有上行时关闭 DNS 劫持。P4 项目的「Wi-Fi 中继」是另一种做法
+> （手机留在模块热点、由模块转发），对比见 [README.zh-CN.md](README.zh-CN.md#和-p4-版的wi-fi-中继不是同一种做法)。
+
 ## 一句话选型
 
 | 项目 | 是否适合这块板 |

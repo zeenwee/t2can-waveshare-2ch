@@ -14,6 +14,12 @@ support, an optional external Wi-Fi uplink, and a few stability changes.
 
 [中文](README.zh-CN.md) · [X179 wiring](docs/WIRING_X179.md) · [0x331 no-reboot](NO_REBOOT.md) · [Changelog](docs/CHANGELOG.md)
 
+> **Wi-Fi note**: this is not an NAPT repeater. The module joins an existing 2.4 GHz
+> network (car hotspot, home router, phone hotspot); your phone joins the same network and
+> keeps its own internet, and the module stops hijacking DNS once it has an uplink. The
+> P4 project's "Wi-Fi repeater" is the other approach — phone stays on the module's AP and
+> the module forwards its traffic.
+
 ## Board to firmware bus map
 
 | Board terminal | Controller | Firmware role | Pins |

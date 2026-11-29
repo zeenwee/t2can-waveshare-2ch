@@ -41,9 +41,15 @@
 
 #define TLS_NR_WINDOW_MS      60000u  // 每次上电/唤醒的补发窗口
 #define TLS_NR_PERIOD_MS        100u  // 补发周期 = 10 Hz
+#define TLS_NR_WAKE_FAST_MS    5000u  // 唤醒后的高频段长度
+#define TLS_NR_WAKE_PERIOD_MS    50u  // 高频段补发周期 = 20 Hz
 #define TLS_NR_MAX_FRAMES       600u  // 单次窗口最多补发帧数
 #define TLS_NR_STOCK_FRESH_MS  2000u  // 车自己在发：2 秒内有帧就让位
-#define TLS_NR_WAKE_GAP_MS    15000u  // 0x331 消失超过此值视为休眠唤醒
+// 0x331 消失超过此值视为休眠唤醒。原值 15 s 太宽：车机唤醒后几秒内就重读 DAS，
+// 而 15 s 内重现的 0x331 不会重开窗，那一轮要等下一个休眠周期才补得上。
+#define TLS_NR_WAKE_GAP_MS     6000u
+// 任意 CAN B 帧静默超过此值，恢复即视为整车唤醒，不必等 0x331 出现才判定。
+#define TLS_NR_BUS_IDLE_MS     6000u
 
 // rebootfix 总开关（默认开）。false 恢复旧两次拿锁 + 双新鲜屏障，做 A/B 对比。
 static constexpr bool TLS_NR_REBOOTFIX = true;
@@ -73,6 +79,11 @@ static volatile int16_t tlsNrLastErr = 0;
 static volatile uint32_t tlsNrArmedMs = 0;
 static volatile uint16_t tlsNrBurst = 0;
 static volatile uint32_t tlsNrWakeRearms = 0;
+// 总线静默锁存：进入静默时置位，静默结束后消费一次并重开窗。
+static volatile bool tlsNrBusIdleLatched = false;
+static volatile uint32_t tlsNrEpochSeen = 0;
+static volatile uint32_t tlsNrWakeCountSeen = 0;
+static volatile uint32_t tlsNrWakeRearmCount = 0;
 
 // 本模块是否处于工作状态：被封车 + TLSSC 恢复 + 支持该特性 + CHASSIS 拓扑。
 static inline bool tlsNrActive() {
@@ -80,9 +91,65 @@ static inline bool tlsNrActive() {
          activeProfileTlsscRestoreSupported() && activeCanBIsChassis();
 }
 
+// ── 开窗：一次上电 / 一次休眠唤醒都重新开始 60 s 补发窗口 ───────────
+static void tlsNrArmWindow(const char *why, uint32_t now) {
+  portENTER_CRITICAL(&tlsNrMux);
+  tlsNrArmedMs = now ? now : 1u;
+  tlsNrBurst = 0;
+  tlsNrLastReplayMs = 0;
+  // 重开窗意味着车机可能刚重启并重读 DAS，此时旧的「车自己在发」判断不再成立。
+  tlsNrStockMs = 0;
+  if (tlsNrWakeRearms != UINT32_MAX) tlsNrWakeRearms++;
+  tlsNrWakeRearmCount++;
+  portEXIT_CRITICAL(&tlsNrMux);
+  T2CAN_SERIAL_PRINTF("[TLSSC] replay window re-armed (%s) at %lu ms\n",
+                      why, (unsigned long)now);
+}
+
+// ── 唤醒判定：epoch 变化 / 恢复计数变化 / CAN B 静默后恢复 ──────────
+// 只靠「0x331 消失再出现」会漏掉两种真实场景：车机重启但 0x331 一直是热的，
+// 以及整车唤醒后 0x331 还没开始发、车机已经在读配置。因此这里用总线级信号。
+static void tlsNrDetectWake(uint32_t now) {
+  bool rearm = false;
+  const char *why = nullptr;
+
+  const uint32_t epoch = canTxEpochSnapshot();
+  if (epoch != 0u && tlsNrEpochSeen != 0u && epoch != tlsNrEpochSeen) {
+    rearm = true;
+    why = "tx epoch";
+  }
+  if (epoch != 0u) tlsNrEpochSeen = epoch;
+
+  const uint32_t wakeCount = canRecoveryWakeCount;
+  if (tlsNrWakeCountSeen != 0u && wakeCount != tlsNrWakeCountSeen) {
+    rearm = true;
+    if (!why) why = "recovery wake";
+  }
+  tlsNrWakeCountSeen = wakeCount;
+
+  // 总线静默锁存：只在「静默结束」时触发一次，避免唤醒后每帧都重开窗。
+  const uint32_t lastB = lastCanBFrameMs;
+  if (lastB != 0u) {
+    const uint32_t gap = (uint32_t)(now - lastB);
+    if (gap > TLS_NR_BUS_IDLE_MS) {
+      tlsNrBusIdleLatched = true;
+    } else if (tlsNrBusIdleLatched) {
+      tlsNrBusIdleLatched = false;
+      rearm = true;
+      if (!why) why = "bus wake";
+    }
+  }
+
+  if (rearm) tlsNrArmWindow(why ? why : "wake", now);
+}
+
 // ── NVS ───────────────────────────────────────────────────────
 static void tlsNrLoad() {
   Preferences p;
+  // 无论有没有缓存，都要把「唤醒计数基线」对齐到当前值，否则第一帧就会
+  // 被当成一次唤醒而多开一个窗口。
+  tlsNrWakeCountSeen = canRecoveryWakeCount;
+  tlsNrEpochSeen = canTxEpochSnapshot();
   if (!p.begin(TLS_NR_NS, true)) return;
   String hex = p.getString(TLS_NR_KEY_HEX, "");
   p.end();
@@ -141,12 +208,10 @@ static void tlsNrObserve331(const twai_message_t &f) {
   tlsNrStockRx++;
   // 休眠唤醒：0x331 长时间消失后重现 → 车机 MCU 重启并重读 DAS 配置；
   // t2can 设备没断过电，上电窗口早已过期，这里重新开窗。
+  // 总线级的唤醒判定在 tlsNrTick() 里做；这里只补 0x331 自身的静默判据。
   if (tlsNrActive() && tlsNrFrameValid && tlsNrStockMs != 0 &&
       (uint32_t)(now - tlsNrStockMs) >= TLS_NR_WAKE_GAP_MS) {
-    tlsNrArmedMs = now ? now : 1u;
-    tlsNrBurst = 0;
-    tlsNrLastReplayMs = 0;
-    if (tlsNrWakeRearms != UINT32_MAX) tlsNrWakeRearms++;
+    tlsNrArmWindow("0x331 gap", now);
   }
   tlsNrStockMs = now;
   // 只缓存要用的形状：byte0 高 2 位保留、低 6 位强制 SELF_DRIVING。
@@ -180,10 +245,14 @@ static esp_err_t tlsNrTransmitLocked(const twai_message_t *msg) {
 
 // ── 周期性补发：由 CAN B 任务的 service 段调用 ─────────────────
 static void tlsNrTick() {
-  if (!tlsNrActive()) return;
+  const bool active = tlsNrActive();
+  const uint32_t now = (uint32_t)millis();
+  // 唤醒判定在门控之外执行：用户关掉开关时也要跟上 epoch / 唤醒计数，
+  // 否则下次开启会被当成一次「epoch 变化」而误开窗。
+  tlsNrDetectWake(now);
+  if (!active) return;
   if (!twaiReady || canTxAdministrativeHold || canUsbPassive()) return;
 
-  const uint32_t now = (uint32_t)millis();
   if (tlsNrArmedMs == 0) tlsNrArmedMs = now ? now : 1u;
   if ((uint32_t)(now - tlsNrArmedMs) > TLS_NR_WINDOW_MS) return;
   if (tlsNrBurst >= TLS_NR_MAX_FRAMES) return;
@@ -194,8 +263,12 @@ static void tlsNrTick() {
     tlsNrYielded++;
     return;
   }
-  if (tlsNrLastReplayMs && (uint32_t)(now - tlsNrLastReplayMs) < TLS_NR_PERIOD_MS)
-    return;
+  // 唤醒后前 5 秒用 20 Hz 抢占补发：车机重读 DAS 就发生在这几秒里，
+  // 10 Hz 有可能整段错过。之后回落到 10 Hz，总帧数上限不变。
+  const uint32_t period = ((uint32_t)(now - tlsNrArmedMs) < TLS_NR_WAKE_FAST_MS)
+                              ? TLS_NR_WAKE_PERIOD_MS
+                              : TLS_NR_PERIOD_MS;
+  if (tlsNrLastReplayMs && (uint32_t)(now - tlsNrLastReplayMs) < period) return;
   if (TLS_NR_REBOOTFIX && activeProfileIsYl()) { tlsNrReplaySkip++; return; }
 
   twai_message_t out = {};
@@ -263,6 +336,12 @@ static String tlsNrStatusJson() {
   j += ",\"txMask\":"; j += String((unsigned)TLS_NR_TX_MASK);
   j += ",\"burst\":"; j += String((unsigned)tlsNrBurst);
   j += ",\"wakeRearms\":"; j += String((unsigned long)tlsNrWakeRearms);
+  j += ",\"wakeRearmCount\":"; j += String((unsigned long)tlsNrWakeRearmCount);
+  j += ",\"busIdleLatched\":"; j += tlsNrBusIdleLatched ? "true" : "false";
+  j += ",\"wakeFastPeriodMs\":"; j += String((unsigned)TLS_NR_WAKE_PERIOD_MS);
+  j += ",\"wakeFastWindowMs\":"; j += String((unsigned)TLS_NR_WAKE_FAST_MS);
+  j += ",\"wakeGapMs\":"; j += String((unsigned)TLS_NR_WAKE_GAP_MS);
+  j += ",\"periodMs\":"; j += String((unsigned)TLS_NR_PERIOD_MS);
   j += ",\"lastErr\":"; j += String((int)tlsNrLastErr);
   j += ",\"rebootfix\":"; j += TLS_NR_REBOOTFIX ? "true" : "false";
   j += "}";
