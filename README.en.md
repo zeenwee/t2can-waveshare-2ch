@@ -45,6 +45,19 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 
 ## Flashing
 
+### Look before you flash
+
+The dashboard was rebuilt with an iOS-style grouped layout: white cards with tinted
+icon tiles, two-column feature cards on Home, a floating tab bar, and a
+`All / Assist / Lane & steering / R79 / Body & climate / Lab / System` filter strip on
+Settings that only hides rows — it never changes a setting.
+
+The Pages site also hosts `demo/` (feature overview) and `demo/dashboard.html`
+(offline console). Both are pure front-end mocks and never contact a device.
+
+> The restyle is one appended `<style>` block. Remove it and the previous look returns;
+> no element id, route or event handler was touched.
+
 - Browser (Chrome / Edge): the installer on the repository Pages site, or the `web/` folder
 - Full image: `esptool.py --chip esp32s3 -p <COM> write_flash 0x0 ...-en.factory.bin`
 - OTA from the dashboard: upload `...-en.app.bin`

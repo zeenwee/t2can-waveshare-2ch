@@ -65,7 +65,7 @@ Party CAN（2/3）不接。
 ### 方式 B：整片镜像线刷
 
 ```
-esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.1-zh.factory.bin
+esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.3-zh.factory.bin
 ```
 
 ### 方式 C：已能上网时 OTA
@@ -158,6 +158,18 @@ ESP32-P4 那套（`VictorHall6055/P4can-universal-noreboot-plus` 的 `p4_uplink.
 如果明确希望“手机连模块热点也能上网”，才需要 NAPT，那要另外移植，不在本版范围内。
 
 ## 七、稳定性设计（这一版新增）
+
+### 界面与在线演示
+
+控制面板改成 iOS 分组卡片风格：设置页是白卡片 + 彩色图标块，首页功能项是两列卡片，
+底部导航是悬浮胶囊。设置页顶部多了一排
+`全部 / 驾驶辅助 / 变道与转向 / R79 解锁 / 车身与舒适 / 实验室 / 系统` 筛选条，
+只是隐藏行，不改任何设置值。
+
+不想先刷机也可以看界面：GitHub Pages 上有 **`demo/` 功能总览**与
+**`demo/dashboard.html` 离线控制台**。两个都是纯前端 mock，不连接任何设备。
+
+> 主题只是一个追加的 `<style>` 块，删除即回到原版外观；元素 id、路由与事件处理器一个没动。
 
 ### OTA 回滚
 
