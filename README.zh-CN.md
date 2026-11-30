@@ -147,7 +147,7 @@ Party CAN（2/3）不接。
 ### 4. 或整片线刷（网页刷写失败时）
 
 ```
-esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.9-zh.factory.bin
+esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.10-zh.factory.bin
 ```
 
 ### 5. 接线

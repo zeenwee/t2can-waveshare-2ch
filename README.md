@@ -363,7 +363,7 @@ stateDiagram-v2
 ### 4. 或线刷整片（网页刷写失败时）
 
 ```bash
-esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.9-zh.factory.bin
+esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.10-zh.factory.bin
 ```
 
 `<COM>` 换成设备管理器里的串口，macOS/Linux 用 `/dev/cu.*` 或 `/dev/ttyUSB*`。

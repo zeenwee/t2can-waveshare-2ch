@@ -1,5 +1,50 @@
 # 变更记录
 
+## v3.30.3-ws2ch.10
+
+这一版只修 **无线面板** 的三个显示/交互 bug，CAN 时序、TWAI/XL2515 参数、
+任务优先级、0x331 注入、分区表、Wi-Fi 连接策略一行未动。**未实车验证**。
+
+### 1. 页面脚本顶层抛错，整页失去响应（你遇到的主症状）
+
+`dashboard_source.html` 里 `fetchRelayStatus()` 的 `try{}` 提前闭合，下一行
+`const pk=$('staParkToggle');if(pk)pk.checked=j.apPark!==false;` 成了**孤立语句**：
+`j` 已不在作用域，浏览器抛 `ReferenceError: j is not defined`，整个
+`<script>` 块中断。后果正是你看到的：
+
+- 轮询从未启动 → CAN 卡片永远停在初始状态（看起来像“等待中”）
+- 所有 `onchange` 未绑定 → 点开关毫无反应
+- 页面数字不再刷新
+
+修复：把状态同步放回 `try` 内（`const p=$('staParkToggle');if(p)p.checked=j.apPark!==false;`）。
+
+### 2. “无线连接”页那个盖住半屏的大圆
+
+“空闲时收起热点”那行写的是 `class="switch"`，而全站只定义了 `.toggle`，
+没有任何 `.switch` 样式。里面的 `<span class="track">` 是
+`position:absolute;inset:0`，没有尺寸约束就撑成了一个大圆。
+修复：改成 `class="toggle"`，恢复 51×31 的开关。
+
+### 3. 开关此前只是“摆设”
+
+`staParkToggle` 一直没有 `onchange`。固件其实早就有
+`POST /api/wifi/ap/park?on=0|1`（NVS 键 `appark`，状态字段 `apPark`），
+现在把开关接上这个接口，失败会回滚勾选状态。
+
+### 验证方式（桌面，非实车）
+
+- 用固件同构的 mock API 在 393×852 移动视口跑 Chrome：
+  中英两版 **0 个页面异常**、约 7 秒内 12 次 `/api/snapshot` 轮询、
+  CAN A/B 徽标正确显示 `RUNNING`、开关尺寸 51×31、
+  切换后确实发出 `POST /api/wifi/ap/park?on=0`。
+- 该缺陷在 `.9` 已发布固件里同样存在（从 `.9` app.bin 解出的内嵌页面确认含
+  孤立 `apPark!==false` 行），所以建议所有 `.9` 用户升级。
+
+### 下载
+
+- `*-zh.app.bin` / `*-en.app.bin`：网页 OTA
+- `*-zh.factory.bin` / `*-en.factory.bin`：首次烧录或救砖，偏移 `0x0`
+
 ## v3.30.3-ws2ch.9
 
 这一版修 `.8` 里“连接始终不发起”的回归，并把 Wi-Fi 改成你要求的更合理模型：

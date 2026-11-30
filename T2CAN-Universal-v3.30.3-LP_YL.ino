@@ -70,7 +70,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.30.3-ws2ch.9"
+#define FW_VERSION "v3.30.3-ws2ch.10"
 
 #include "continuous_ap_fsm_pure.h"
 #include "ota_rollback.h"

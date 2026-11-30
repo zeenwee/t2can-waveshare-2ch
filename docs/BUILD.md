@@ -49,9 +49,25 @@ powershell -File Compile-T2CAN-Variants.ps1 -ArduinoCli <arduino-cli.exe> -Pytho
 
 ## 发布清单
 
-1. `dist/` 四个 bin + `manifest.json` 上传到 GitHub Release（tag `v3.30.3-ws2ch.1`）；
+1. `dist/` 四个 bin + `manifest.json` 上传到 GitHub Release（tag `v3.30.3-ws2ch.10`）；
 2. `gh-pages` 分支放 `web/` 的内容（**必须是仓库根目录**，manifest 里的路径是相对的 `bin/...`）；
 3. GitHub Pages 指向 `gh-pages` 根。
+
+### 发版通道：默认预发布
+
+```powershell
+python tools/make_release.py dist            # 预发布，未实车验证的版本都用这个
+python tools/make_release.py dist --stable   # 正式版，只有实车验证过才用
+```
+
+不加 `--stable` 时脚本会写成 GitHub 的 **pre-release**，并在说明开头自动加上
+“未实车验证”的提示。这一点是硬要求：
+
+- 固件内的在线更新检查走 `/releases/latest`，该接口**只返回正式版**，
+  所以预发布不会被自动推给别的用户；
+- 预发布可以随便提 tag、随便重发，不会占掉“最新正式版”的位置给外人造成误升级。
+
+只有你自己上车跑过一趟、确认 CAN 和功能都正常，才加 `--stable` 升正式版。
 
 ## 发布前的硬性检查
 
@@ -59,7 +75,7 @@ powershell -File Compile-T2CAN-Variants.ps1 -ArduinoCli <arduino-cli.exe> -Pytho
 - [ ] `web/bin/factory-*.bin` 与 `dist/*.factory.bin` 的 SHA-256 一致；
 - [ ] `manifest-*.json` 里的 `offset` 是 `0`（整片镜像）；
 - [ ] `README.zh-CN.md` 里的接线表与 `docs/WIRING_X179.md` 一致；
-- [ ] 明确写出“未在真车验证”。
+- [ ] 明确写出“未在真车验证”，并且没有用 `--stable` 发版。
 
 ## 不要做的事
 
