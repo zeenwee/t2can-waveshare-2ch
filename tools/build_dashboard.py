@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 from pathlib import Path
 import gzip
 import re
@@ -113,7 +114,16 @@ def render_header(payload: bytes, raw_len: int, minified_len: int) -> str:
 
 
 def main() -> None:
-    source = SOURCE.read_text(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", type=Path, default=SOURCE,
+                    help="dashboard HTML to embed (default: dashboard_source.html)")
+    ap.add_argument("--header", type=Path, default=HEADER,
+                    help="generated header path (default: index_html.h)")
+    args = ap.parse_args()
+    source_path = args.source.resolve()
+    header_path = args.header.resolve()
+
+    source = source_path.read_text(encoding="utf-8")
     embedded = minify_dashboard(source)
     embedded_bytes = embedded.encode("utf-8")
     # Zopfli produces a fully standard deterministic gzip stream but usually
@@ -127,8 +137,11 @@ def main() -> None:
             f"dashboard gzip={len(payload)} must stay below {MAX_EMBEDDED_GZIP_BYTES} bytes "
             f"with {compressor}; install tools/requirements-dashboard.txt"
         )
-    HEADER.write_text(render_header(payload, len(source.encode("utf-8")), len(embedded_bytes)), encoding="utf-8")
-    print(f"dashboard source={len(source.encode('utf-8'))} minified={len(embedded_bytes)} gzip={len(payload)} compressor={compressor}")
+    header_path.parent.mkdir(parents=True, exist_ok=True)
+    header_path.write_text(render_header(payload, len(source.encode("utf-8")), len(embedded_bytes)), encoding="utf-8")
+    print(f"dashboard source={source_path.name} header={header_path.name} "
+          f"bytes={len(source.encode('utf-8'))} minified={len(embedded_bytes)} "
+          f"gzip={len(payload)} compressor={compressor}")
 
 
 if __name__ == "__main__":

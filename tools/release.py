@@ -69,6 +69,25 @@ def dashboard_variants() -> dict[str, Path]:
     finally:
         original.write_bytes(backend)
     return {"en": out / "index_html_en.h", "zh-CN": out / "index_html_zh-CN.h"}
+# Both languages are built straight from their own source file. Nothing in the
+# repository is rewritten, so a failed run cannot leave dashboard_source.html
+# holding the other language (which used to silently produce a ZH image with an
+# EN filename until someone restored it by hand).
+def dashboard_variants() -> dict[str, Path]:
+    """Generate each language header from its own source into a temp dir."""
+    out = Path(tempfile.mkdtemp(prefix="t2can-dash-"))
+    sources = {
+        "en": ROOT / "dashboard_source.html",
+        "zh-CN": ROOT / "zh-CN" / "dashboard_source_zh-CN.html",
+    }
+    headers: dict[str, Path] = {}
+    for name, src in sources.items():
+        dest = out / f"index_html_{name}.h"
+        run([sys.executable, BUILD, "--source", src, "--header", dest], cwd=ROOT)
+        if not dest.is_file():
+            raise SystemExit(f"{name}: dashboard header was not generated")
+        headers[name] = dest
+    return headers
 
 
 def compile_variant(lang: str, header: Path, cli: Path, out_dir: Path,
