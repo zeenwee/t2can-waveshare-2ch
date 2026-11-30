@@ -79,6 +79,10 @@ struct Tsl9InputInputsPure {
   // Fixed Model S/X pulses: a cleared warning must not cancel the balancing
   // DOWN of an already-started pair. AP-off, config and CAN stops still apply.
   bool completePairOnWarningClear = false;
+  // TSL9 four-step waveform: a cleared warning must not cancel the balancing
+  // -1/0 half of an already-started +1/0/-1/0 sequence. Leaving the half-open
+  // sequence would ratchet volume/speed upward once per warning edge.
+  bool completeFourStepOnWarningClear = false;
 };
 
 struct Tsl9InputCommandPure {
@@ -218,7 +222,9 @@ class Tsl9InputSchedulerPure {
         warningEdgePending_ = false;
         if (active_ && activeSource_ == TSL9_INPUT_WORK_WARNING_PURE &&
             !(in.completePairOnWarningClear &&
-              actionPattern_ == TSL9_INPUT_PATTERN_PAIR_PURE)) {
+              actionPattern_ == TSL9_INPUT_PATTERN_PAIR_PURE) &&
+            !(in.completeFourStepOnWarningClear &&
+              actionPattern_ == TSL9_INPUT_PATTERN_FOUR_STEP_PURE)) {
           cancelWork(TSL9_INPUT_FAILURE_WARNING_CLEARED_PURE, in.nowMs);
           if (configuredPeriodicSeconds_ != 0u) armPeriodic(in.nowMs);
         } else if (!active_ &&

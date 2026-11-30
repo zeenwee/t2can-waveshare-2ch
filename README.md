@@ -2,6 +2,11 @@
 
 只支持一块板：**Waveshare ESP32-S3-CAN-2CH / -2CH-U**（ESP32-S3R8，16 MB Flash + 8 MB OPI PSRAM）。
 
+> **这个仓库是 AI 写的。** 从固件、引脚适配、网页面板、安装器到文档，全部由 AI 代理
+> （OpenAI Codex）在维护者指令下自动生成、编译与发布，维护者做审阅和实车验证。
+> 我们的目标是让这块板子上的 T2CAN 变成「一个人也能持续维护」的开源项目：
+> 发现问题不用客气，直接开 issue，越具体越好（车型、接线、固件版本、现象、日志）。
+
 固件基于上游 [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock) v3.30.3
 （commit `7463e08`），并入 [baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot)
 的 0x331 免重启模块，再加 Waveshare 引脚支持、外部 Wi-Fi（STA）与几项稳定性改进。
@@ -10,6 +15,22 @@
 > **不要在任何公共道路或可能造成人身/财产风险的场合使用**。接线、配置与合规由使用者自行负责。
 
 [中文完整教程](README.zh-CN.md) · [X179 接线](docs/WIRING_X179.md) · [0x331 免重启](NO_REBOOT.md) · [变更记录](docs/CHANGELOG.md)
+
+## 界面预览
+
+手机端即插即用，第一次进入先选车型和接线方式，之后就是正式面板：
+
+| 首次配置 | 运行面板 | 设置 |
+|---|---|---|
+| ![选车与接线](docs/images/preview-setup.png) | ![运行面板](docs/images/preview-dashboard.png) | ![设置页](docs/images/preview-settings.png) |
+
+桌面浏览器同样可用（截图来自演示页，数据为 mock）：
+
+![桌面版](docs/images/preview-desktop.png)
+
+不想先刷机也可以直接点开看：
+[功能总览](https://halfbilt.github.io/t2can-waveshare-2ch/demo/) ·
+[离线控制台](https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html)
 
 > **Wi-Fi 说明**：默认是「共存」——模块作为 STA 加入车机/家里/手机热点，手机连同一个热点，
 > 两边各有外网，模块在有上行时关闭 DNS 劫持。设置里另有一个可选的「Wi-Fi 中继」开关
@@ -53,16 +74,77 @@
 
 细节见 [CHANGELOG](docs/CHANGELOG.md)。
 
-## 下载与刷写
+## 安装：从零到能用
 
-- 先看界面（不刷机）：[功能总览](https://halfbilt.github.io/t2can-waveshare-2ch/demo/) ·
-  [离线控制台](https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html)
-  （纯前端 mock，首次进入先选车型和接线）
-- 网页刷写（推荐，Chrome / Edge）：[在线安装器](https://halfbilt.github.io/t2can-waveshare-2ch/)，或 `web/` 目录
-- 线刷整片：`esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.4-zh.factory.bin`
-- 已有网络时 OTA：控制面板 → 固件更新 → 上传 `...-zh.app.bin`
+整个过程只有 6 步，全程不拆车、不剪线：
+
+### 1. 准备
+
+| 需要 | 说明 |
+|---|---|
+| 板子 | Waveshare ESP32-S3-CAN-2CH 或 -2CH-U（本仓库只支持这一款） |
+| 线 | USB-C **数据线**（很多线只能充电，认不到串口） |
+| 浏览器 | Chrome 或 Edge（网页刷写依赖 Web Serial） |
+| 接线件 | X179 连接器 `1042620-02-A` + 端子 `1099529-00-A`，或成品转接线束 |
+
+### 2. 先看界面（可选）
+
+[功能总览](https://halfbilt.github.io/t2can-waveshare-2ch/demo/) 是纯前端演示，
+第一次进入会让你先选车型和接线方式，和真机第一次上电完全一致。
+
+### 3. 网页刷写（推荐）
+
+1. 打开 [在线安装器](https://halfbilt.github.io/t2can-waveshare-2ch/)（Chrome / Edge）。
+2. USB-C 接板子，**按住 BOOT 再点 RST** 进入下载模式，然后松开 BOOT。
+3. 安装器里点“连接”，选出现的串口（`COMx` / `cu.usbmodem*`）。
+4. 选语言：中文版或英文版，二选一即可。
+5. 点“安装”，等到 100%。中途不要拔线。
+6. 装完自动重启，手机搜索 `T2CAN-XXXX` 热点并连上，面板会自动弹出。
+
+### 4. 或线刷整片（网页刷写失败时）
+
+```bash
+esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.6-zh.factory.bin
+```
+
+`<COM>` 换成设备管理器里的串口，macOS/Linux 用 `/dev/cu.*` 或 `/dev/ttyUSB*`。
+
+### 5. 接线
+
+按 [X179 接线](docs/WIRING_X179.md) 接，EAP 用途只需要 4 根：
+
+| 信号 | X179 | 板上端子 |
+|---|---:|---|
+| Chassis CAN H | 13 | `CAN_1` H |
+| Chassis CAN L | 14 | `CAN_1` L |
+| Body CAN H | 9 | `CAN_2` H |
+| Body CAN L | 10 | `CAN_2` L |
+
+Party CAN（2/3）不接；`X179-1` 不是 12V，`X179-20` 不要接模块逻辑地；120 Ω 中继不装。
+
+### 6. 第一次配置
+
+1. 连 `T2CAN-XXXX` 热点，打开面板。
+2. 选车型 → 选接线方式（Body + Chassis）→ 保存并重启。
+3. 上车后确认面板显示 `CAN A LIVE BODY` / `CAN B LIVE CHASSIS`。
+4. 需要外网就在“设置 → 无线连接”里填车机热点或家里 Wi-Fi，模块会记住。
+
+### 以后升级
+
+面板 → 固件更新 → 上传 `...-zh.app.bin`。新镜像必须活过 30 秒才会被确认，
+起不来会自动回滚到上一版。
 
 每个产物的 SHA-256 见 `dist/manifest.json`。
+
+### 装不上时先看这里
+
+| 现象 | 处理 |
+|---|---|
+| 安装器看不到串口 | 换一根数据线；按住 BOOT 再点 RST；Windows 装 CP210x/USB-JTAG 驱动 |
+| 刷完一直重启 | 用整片 `factory.bin` 从 `0x0` 重刷，别只刷 app |
+| 搜不到 `T2CAN-XXXX` | 等 10 秒；AP 自愈会重建一次。仍不行就 USB 重刷 |
+| 面板能开但 CAN 不 LIVE | 检查 `CAN_1`/`CAN_2` 是否接反、终端电阻、X179 孔位 |
+| 车机每轮都要重启才生效 | 确认 TLSSC Restore 已开，见 [0x331 免重启](NO_REBOOT.md) |
 
 ## 自己编译
 

@@ -216,6 +216,62 @@ int main() {
   c = left.service(inputs(4300u, true, true));
   assert(c.kind == TSL9_INPUT_COMMAND_STEP_PURE && c.step == 0u);
 
+  // Regression: a warning that clears mid-sequence must not ratchet the
+  // waveform upward. The scheduler finishes -1/0 and returns net zero when
+  // completeFourStepOnWarningClear is set (the runtime default for TSL9).
+  {
+    static const int8_t expectedStep0[4] = {1, 0, -1, 0};
+    Tsl9InputSchedulerPure balanced;
+    Tsl9InputInputsPure bal = inputs(8000u, true, true);
+    bal.completeFourStepOnWarningClear = true;
+    int net = 0;
+    for (uint8_t step = 0u; step < 4u; ++step) {
+      if (step == 2u) bal.warningActive = false;
+      if (step != 0u) bal.nowMs += 100u;
+      c = balanced.service(bal);
+      assert(c.kind == TSL9_INPUT_COMMAND_STEP_PURE && c.step == step);
+      assert(c.leftTick == expectedStep0[step]);
+      net += c.leftTick;
+      assert(balanced.onCommandResult(c, true, bal.nowMs, 0u).kind ==
+             TSL9_INPUT_COMMAND_NONE_PURE);
+    }
+    assert(net == 0);
+    assert(balanced.service(bal).kind == TSL9_INPUT_COMMAND_NONE_PURE);
+  }
+
+  // Regression: clearing after only +1/0 must also finish the DOWN half.
+  {
+    Tsl9InputSchedulerPure halfOpen;
+    Tsl9InputInputsPure bal = inputs(9000u, true, true);
+    bal.completeFourStepOnWarningClear = true;
+    c = halfOpen.service(bal);
+    assert(c.step == 0u && c.leftTick == 1);
+    halfOpen.onCommandResult(c, true, bal.nowMs, 0u);
+    bal.nowMs = 9100u;
+    bal.warningActive = false;
+    int net = 0;
+    for (uint8_t step = 1u; step < 4u; ++step) {
+      if (step != 1u) bal.nowMs += 100u;
+      c = halfOpen.service(bal);
+      assert(c.kind == TSL9_INPUT_COMMAND_STEP_PURE && c.step == step);
+      net += c.leftTick;
+      halfOpen.onCommandResult(c, true, bal.nowMs, 0u);
+    }
+    assert(net == -1);
+  }
+
+  // Off by default: existing callers that do not opt in keep the historical
+  // "cancel on warning clear" behavior.
+  {
+    Tsl9InputSchedulerPure legacy;
+    Tsl9InputInputsPure bal = inputs(10000u, true, true);
+    c = legacy.service(bal);
+    legacy.onCommandResult(c, true, bal.nowMs, 0u);
+    bal.nowMs = 10100u;
+    bal.warningActive = false;
+    assert(legacy.service(bal).kind == TSL9_INPUT_COMMAND_CENTER_PURE);
+  }
+
   // Right-speed mode uses the right field and center-state bit contract.
   Tsl9InputSchedulerPure right;
   Tsl9InputInputsPure rightIn = inputs(2000u, true, true);

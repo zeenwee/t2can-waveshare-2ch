@@ -1,12 +1,33 @@
 # T2CAN · Waveshare ESP32-S3-CAN-2CH
 
 只支持一块板：**Waveshare ESP32-S3-CAN-2CH / -2CH-U**（ESP32-S3R8，16 MB Flash + 8 MB OPI PSRAM）。
+
+> **这个仓库是 AI 写的。** 固件、引脚适配、网页面板、安装器和文档，全部由 AI 代理
+> （OpenAI Codex）在维护者指令下自动生成、编译、发布，维护者只做审阅和实车验证。
+> 目标是把这块板子的 T2CAN 做成「一个人也能长期维护」的开源项目。
+> 有问题随时开 issue，请写清车型、接线、固件版本、现象和日志。
+
 固件基于上游 [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock) v3.30.3，
 并入 [baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot) 的 0x331 免重启模块，
 再加 Waveshare 引脚支持与外部 Wi-Fi（STA）。
 
 > ⚠️ 仅用于台架测试、代码审阅与研究/教育。固件会直接向车辆控制器发送报文，
 > **不要在任何公共道路或可能造成人身/财产风险的场合使用**。接线、配置与合规由使用者自行负责。
+
+## 界面预览
+
+手机端第一次进入先选车型和接线，之后就是正式面板：
+
+| 首次配置 | 运行面板 | 设置 |
+|---|---|---|
+| ![选车与接线](docs/images/preview-setup.png) | ![运行面板](docs/images/preview-dashboard.png) | ![设置页](docs/images/preview-settings.png) |
+
+桌面浏览器同样可用（演示页数据为 mock）：
+
+![桌面版](docs/images/preview-desktop.png)
+
+不刷机也能先看：[功能总览](https://halfbilt.github.io/t2can-waveshare-2ch/demo/) ·
+[离线控制台](https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html)
 
 ## 一、这块板子对到固件的哪个总线
 
@@ -55,22 +76,76 @@ Party CAN（2/3）不接。
 
 常规 3/Y 只有两路 CAN，**EAP 与扭矩 NAG 互斥**，只能二选一。
 
-## 三、第一次刷写
+## 三、安装：从零到能用（6 步）
 
-### 方式 A：网页刷写（推荐给新板 / 救砖）
+全程不拆车、不剪线。
 
-打开 GitHub Pages 地址，用 **Chrome / Edge**，点“刷入中文版”，选串口，等进度条走完。
-刷写会清空 NVS：车辆配置、Wi-Fi、S3XY 配对都要重设。
+### 1. 准备
 
-### 方式 B：整片镜像线刷
+| 需要 | 说明 |
+|---|---|
+| 板子 | Waveshare ESP32-S3-CAN-2CH 或 -2CH-U（只支持这一款） |
+| 线 | USB-C **数据线**（只充电的线认不到串口） |
+| 浏览器 | Chrome / Edge（网页刷写依赖 Web Serial） |
+| 接线件 | X179 连接器 `1042620-02-A` + 端子 `1099529-00-A`，或成品转接线束 |
+
+### 2. 先看界面（可选）
+
+[功能总览](https://halfbilt.github.io/t2can-waveshare-2ch/demo/) 是纯前端演示，
+第一次进入先选车型和接线方式，和真机首次上电一致。
+
+### 3. 网页刷写（推荐）
+
+1. 打开 [在线安装器](https://halfbilt.github.io/t2can-waveshare-2ch/)，用 Chrome / Edge。
+2. USB-C 接板子，**按住 BOOT 再点 RST** 进下载模式，松开 BOOT。
+3. 点“连接”，选出现的串口（`COMx`）。
+4. 选中文版或英文版，二选一。
+5. 点“安装”，等到 100%，中途不要拔线。
+6. 装完自动重启，连 `T2CAN-XXXX` 热点，面板会自动弹出。
+
+> 网页刷写会清空 NVS：车辆配置、Wi-Fi、S3XY 配对都要重设。
+
+### 4. 或整片线刷（网页刷写失败时）
 
 ```
-esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.4-zh.factory.bin
+esptool.py --chip esp32s3 -p <COM口> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.6-zh.factory.bin
 ```
 
-### 方式 C：已能上网时 OTA
+### 5. 接线
 
-控制面板 → 设置 → 固件更新，选 `...-zh.app.bin` 上传。只写 app 分区，失败可回滚。
+按 [X179 接线](docs/WIRING_X179.md) 接。EAP 用途只要 4 根：
+
+| 信号 | X179 | 板上端子 |
+|---|---:|---|
+| Chassis CAN H | 13 | `CAN_1` H |
+| Chassis CAN L | 14 | `CAN_1` L |
+| Body CAN H | 9 | `CAN_2` H |
+| Body CAN L | 10 | `CAN_2` L |
+
+Party CAN（2/3）不接；`X179-1` 不是 12V，`X179-20` 不要接模块逻辑地；120 Ω 中继不装。
+
+### 6. 第一次配置
+
+1. 连 `T2CAN-XXXX`，打开 `http://192.168.4.1`（手机会自动弹）。
+2. 选车型 → 选 **Body + Chassis** → 保存并重启。
+3. 上车确认 `CAN A LIVE BODY` / `CAN B LIVE CHASSIS`。
+4. 需要外网就在“设置 → 无线连接”填车机热点或家里 Wi-Fi，模块会记住信道。
+5. 想少折腾：只开 **Advanced EAP** 和 **EU Unlock**，其余先别动。
+
+### 以后升级
+
+控制面板 → 设置 → 固件更新，上传 `...-zh.app.bin`。新镜像活过 30 秒才确认，
+起不来自动回滚。
+
+### 装不上时先看这里
+
+| 现象 | 处理 |
+|---|---|
+| 安装器看不到串口 | 换数据线；按住 BOOT 再点 RST；装 CP210x / USB-JTAG 驱动 |
+| 刷完一直重启 | 用整片 `factory.bin` 从 `0x0` 重刷 |
+| 搜不到 `T2CAN-XXXX` | 等 10 秒，AP 自愈会重建；仍不行就 USB 重刷 |
+| 面板能开但 CAN 不 LIVE | 查 `CAN_1`/`CAN_2` 是否接反、终端电阻、X179 孔位 |
+| 车机每轮都要重启才生效 | 确认 TLSSC Restore 已开，见 [0x331 免重启](NO_REBOOT.md) |
 
 ## 四、刷完之后
 

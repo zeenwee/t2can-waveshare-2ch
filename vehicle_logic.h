@@ -2669,6 +2669,11 @@ static Tsl9InputInputsPure tsl9InputInputsSnapshot(uint32_t now,
     in.txAllowed = !canTxAdministrativeHold && (mcpReady || twaiReady);
   }
   in.warningEdgeOnly = torqueSelected;
+  // TSL9's four-step waveform must finish its balancing -1/0 half even when
+  // the vehicle clears the hands-on warning mid-sequence; otherwise each
+  // warning edge would ratchet volume/speed upward.
+  in.completeFourStepOnWarningClear =
+      !torqueSelected && !activeProfileIsModelS2017();
   return in;
 }
 
