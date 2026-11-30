@@ -1,10 +1,15 @@
 (()=>{
   const send=value=>Promise.resolve(new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}}));
   const query=new URLSearchParams(location.search),requestedModel=Number(query.get('previewModel'));
-  const model=[1,2,3,4,5,6].includes(requestedModel)?requestedModel:6;
+  // No ?previewModel= means first boot: the firmware shows the profile
+  // setup sheet in this exact state, so the demo must too.
+  const setupMode=!([1,2,3,4,5,6].includes(requestedModel));
+  const model=setupMode?1:requestedModel;
   const topology=[1,6].includes(model)?1:Number(query.get('previewTopology'))===3?3:2;
   const turn=topology===3?0:model===4&&Number(query.get('previewTurn'))!==1?2:1;
-  let ap=['OFF','AUTOSTEER','NOA'].includes(query.get('previewAp'))?query.get('previewAp'):'OFF';
+  // No AP state selector: the firmware has no such control, so the demo does
+  // not fake one. The offline preview always starts with AP off.
+  let ap='OFF';
   let dasState={OFF:0,AUTOSTEER:3,NOA:5}[ap],apActive=ap!=='OFF',noaActive=ap==='NOA';
   const topologyName={1:'Party + VH',2:'Body + Chassis',3:'Party + Chassis'}[topology];
   const canA=topology===2?'BODY':'PARTY',canB=topology===1?'VH':'CHASSIS';
@@ -16,7 +21,7 @@
   const nag={enabled:false,ignoreApState:false,method:nagTorqueSupported?0:1,tsl9Sequence:0,pauseAtZeroSpeed:false,mode:7,humanVariant:1,hoRatePct:50,burstMs:300,pauseMs:2000,targetId:0x488,apStateId:0x399,steeringId:0x370,torque:[]};
   const nagStats={torque:0.03,ho:0,injNm:apActive?-0.22:0,injHo:apActive?1:0,rx:90222,txOk:89687,txFail:0,lastTxAgeMs:apActive?15:13900,maxTxGapMs:40,apActive,canAState:1,dasStateValid:true,dasState,dasAgeMs:15,sessionTxOk:18697,lastSkip:'NONE',lastSkipAgeMs:999999,vehicleSpeedValid:true,vehicleSpeedKph:71.2,vehicleSpeedFresh:true,stoppedGate:false,stopCarrierActive:false,humanPhase:apActive?'PEAK':'WAIT',humanMotion:'DRIVING',humanEventType:'HUMAN',humanEventCount:31,humanDirection:-1,humanOutputNm:apActive?-0.22:0,humanCarrier:false,humanSessionAgeMs:18500};
   const scroll={supported:true,routeName:topology===2?'BODY':canB,enabled:false,nagTsl9Selected:nag.enabled&&nag.method===1,sequenceName:nag.enabled&&nag.method===1?'V8.2 +1 / 0 / -1 / 0':'UP / DOWN',intervalSeconds:30,visualRepeatSeconds:2,visualWarningActive:false,visualWarningEpoch:0,warningRemainingMs:0,mux1Rx:1240,physicalDeferrals:0,txUpOk:0,txDownOk:0,txFail:0,lastTxAgeMs:999999,lastTxValue:0};
-  const profile={setupMode:false,migrationNotice:false,profile:model,topology,turn,topologyName,canA,canB,nagSupported,nagTorqueSupported,nagTsl9Supported,advancedEapSupported,euUnlockSupported:true,pedalMapSupported,apDriveProfileSupported:pedalMapSupported};
+  const profile={setupMode,migrationNotice:false,profile:model,topology,turn,topologyName,canA,canB,nagSupported,nagTorqueSupported,nagTsl9Supported,advancedEapSupported,euUnlockSupported:true,pedalMapSupported,apDriveProfileSupported:pedalMapSupported};
   const features={lab:true,s3xy:true,doorCancel:false,bannedSupported:![1,6].includes(model),banned:false,tlsscRestoreSupported:true,tlsscRestore:false,pedalMapSupported,apDriveProfileSupported:pedalMapSupported,apDriveProfile:false,apDriveProfileRegenRaw:10};
   const s3xy={bluetoothEnabled:true,bleInitialized:true,autoEnabled:true,pairedCount:2,connectedCount:2,maxDevices:3,devices:[{id:1,name:'Driver Button',address:'AA:BB:CC:DD:EE:FF',state:'READY',connected:true,secure:true,subscribed:true,autoConnect:true,rssi:-48,notifyCount:27,singleAction:'left_blinker',doubleAction:'right_blinker',longAction:'noa_cancel'}],ulcTxOk:0,ulcTxFail:0,ulcAccepted:0,ulcBlocked:0,ulcLastDir:0};
   const r79={fixedPolicy:true,txState:apActive?'ACTIVE':'SUSPENDED',txReason:apActive?'AP engaged':'AP OFF',gearName:'D',dasStateValid:true,dasState,txOk:42118,txFail:0,lastTxValid:true,lastTxAgeMs:apActive?12:13900,transport:'CAN B · '+canB,periodic:'20 Hz',smartMode:1,bit18Mode:1,bit18ModeName:'FORCE 0',runtimeState:apActive?'ACTIVE':'SUSPENDED',stockTemplateValid:true,stockMux1Rx:90222,fastAttempts:42118,fastTxOk:42118,fastTxFail:0,periodicTxOk:48069,periodicTxFail:0,quietArm:12,quietFire:12,quietGuardSkip:0};

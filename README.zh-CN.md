@@ -165,8 +165,13 @@ ESP32-P4 那套（`VictorHall6055/P4can-universal-noreboot-plus` 的 `p4_uplink.
 `全部 / 驾驶辅助 / 变道与转向 / R79 解锁 / 车身与舒适 / 实验室 / 系统` 筛选条，
 只隐藏行，不改任何设置值。
 
-不刷机也能先看：GitHub Pages 上的 `demo/`（功能总览）与
-`demo/dashboard.html`（离线控制台），都是纯前端 mock。
+不刷机也能先看，都是纯前端 mock：
+
+- 功能总览：<https://halfbilt.github.io/t2can-waveshare-2ch/demo/>
+- 离线控制台：<https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html>
+
+离线控制台与真机的启动顺序一致：先选车型 → 再选实际接线的 CAN 拓扑 →
+保存后才进入正式面板。所以演示里看到的设置项就是刷完机后的设置项。
 
 **在线更新检查**在 设置 → 固件更新：`立即检查` 只读发布信息、不下载；
 `安装更新` 会先停 CAN，边下载边校验 SHA-256，核对通过才重启。

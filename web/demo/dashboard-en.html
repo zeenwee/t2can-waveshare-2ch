@@ -871,36 +871,19 @@ body.t2-2027 .navbtn[data-page="devices"]::before{background-image:url("data:ima
 body.t2-2027 .navbtn[data-page="settings"]::before{background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><path d='M5 6h8M17 6h2M5 12h2M11 12h8M5 18h12'/><circle cx='15' cy='6' r='2'/><circle cx='9' cy='12' r='2'/><circle cx='19' cy='18' r='2'/></svg>")}
 </style>
 <!-- T2CAN-IOS-THEME:END -->
-<style id="v38-preview-controls-style">
-#t2PreviewControls{position:fixed;z-index:70;top:70px;left:calc(50% + 274px);width:230px;padding:18px;border:1px solid #d8d8d6;border-radius:22px;background:#f8f8f6;color:#222226;box-shadow:0 14px 32px rgba(0,0,0,.09);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
-#t2PreviewControls *{box-sizing:border-box}
-#t2PreviewControls .previewControlsEyebrow{font-size:10px;font-weight:700;letter-spacing:.13em;color:#66666b}
-#t2PreviewControls .previewControlsTitle{margin:5px 0 18px;font-size:19px;font-weight:650;letter-spacing:-.025em}
-#t2PreviewControls .previewControlsLabel{display:block;margin:15px 0 7px;font-size:11px;font-weight:650;color:#55555b}
-#t2PreviewControls :is(.previewApChoices,.previewModelChoices,.previewTopologyChoices,.previewTurnChoices){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
-#t2PreviewControls .previewApChoices{grid-template-columns:repeat(3,minmax(0,1fr))}
-#t2PreviewControls :is(.previewApChoices,.previewModelChoices,.previewTopologyChoices,.previewTurnChoices) button{min-width:0;min-height:36px;padding:5px 6px;border:1px solid #d4d4d3;border-radius:11px;background:transparent;color:#333338;font-size:10px;font-weight:650;line-height:1.1;cursor:pointer;transition:background .2s,color .2s,transform .2s}
-#t2PreviewControls .previewApChoices button{font-size:9px}
-#t2PreviewControls :is(.previewApChoices,.previewModelChoices,.previewTopologyChoices,.previewTurnChoices) button:active{transform:scale(.96)}
-#t2PreviewControls :is(.previewApChoices,.previewModelChoices,.previewTopologyChoices,.previewTurnChoices) button[aria-pressed="true"]{border-color:#222226;background:#222226;color:#fff}
-#t2PreviewControls [data-preview-topology="1"]{grid-column:1/-1}
-#t2PreviewControls button[hidden],#t2PreviewControls #previewTurnWrap[hidden]{display:none}
-#t2PreviewControls .previewControlsNote{margin:16px 0 0;font-size:10px;line-height:1.4;color:#66666b}
-#t2PreviewControls button:focus-visible{outline:2px solid #2256d6;outline-offset:2px}
-html[data-theme="dark"] #t2PreviewControls{border-color:#44444c;background:#242429;color:#f0f0f2;box-shadow:0 14px 32px rgba(0,0,0,.3)}
-html[data-theme="dark"] #t2PreviewControls :is(.previewControlsEyebrow,.previewControlsLabel,.previewControlsNote){color:#aaaab2}
-html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelChoices,.previewTopologyChoices,.previewTurnChoices) button{border-color:#505058;color:#e8e8ee}
-html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelChoices,.previewTopologyChoices,.previewTurnChoices) button[aria-pressed="true"]{border-color:#e8e8ee;background:#e8e8ee;color:#1c1c21}
-@media(max-width:1010px){#t2PreviewControls{position:relative;top:auto;left:auto;width:min(520px,calc(100% - 24px));margin:62px auto 12px;padding:14px 16px}#t2PreviewControls .previewControlsTitle{margin-bottom:10px}#t2PreviewControls .previewControlsLabel{margin-top:10px}}
-</style>
 <script id="v38-production-preview-api">
 (()=>{
   const send=value=>Promise.resolve(new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}}));
   const query=new URLSearchParams(location.search),requestedModel=Number(query.get('previewModel'));
-  const model=[1,2,3,4,5,6].includes(requestedModel)?requestedModel:6;
+  // No ?previewModel= means first boot: the firmware shows the profile
+  // setup sheet in this exact state, so the demo must too.
+  const setupMode=!([1,2,3,4,5,6].includes(requestedModel));
+  const model=setupMode?1:requestedModel;
   const topology=[1,6].includes(model)?1:Number(query.get('previewTopology'))===3?3:2;
   const turn=topology===3?0:model===4&&Number(query.get('previewTurn'))!==1?2:1;
-  let ap=['OFF','AUTOSTEER','NOA'].includes(query.get('previewAp'))?query.get('previewAp'):'OFF';
+  // No AP state selector: the firmware has no such control, so the demo does
+  // not fake one. The offline preview always starts with AP off.
+  let ap='OFF';
   let dasState={OFF:0,AUTOSTEER:3,NOA:5}[ap],apActive=ap!=='OFF',noaActive=ap==='NOA';
   const topologyName={1:'Party + VH',2:'Body + Chassis',3:'Party + Chassis'}[topology];
   const canA=topology===2?'BODY':'PARTY',canB=topology===1?'VH':'CHASSIS';
@@ -912,7 +895,7 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
   const nag={enabled:false,ignoreApState:false,method:nagTorqueSupported?0:1,tsl9Sequence:0,pauseAtZeroSpeed:false,mode:7,humanVariant:1,hoRatePct:50,burstMs:300,pauseMs:2000,targetId:0x488,apStateId:0x399,steeringId:0x370,torque:[]};
   const nagStats={torque:0.03,ho:0,injNm:apActive?-0.22:0,injHo:apActive?1:0,rx:90222,txOk:89687,txFail:0,lastTxAgeMs:apActive?15:13900,maxTxGapMs:40,apActive,canAState:1,dasStateValid:true,dasState,dasAgeMs:15,sessionTxOk:18697,lastSkip:'NONE',lastSkipAgeMs:999999,vehicleSpeedValid:true,vehicleSpeedKph:71.2,vehicleSpeedFresh:true,stoppedGate:false,stopCarrierActive:false,humanPhase:apActive?'PEAK':'WAIT',humanMotion:'DRIVING',humanEventType:'HUMAN',humanEventCount:31,humanDirection:-1,humanOutputNm:apActive?-0.22:0,humanCarrier:false,humanSessionAgeMs:18500};
   const scroll={supported:true,routeName:topology===2?'BODY':canB,enabled:false,nagTsl9Selected:nag.enabled&&nag.method===1,sequenceName:nag.enabled&&nag.method===1?'V8.2 +1 / 0 / -1 / 0':'UP / DOWN',intervalSeconds:30,visualRepeatSeconds:2,visualWarningActive:false,visualWarningEpoch:0,warningRemainingMs:0,mux1Rx:1240,physicalDeferrals:0,txUpOk:0,txDownOk:0,txFail:0,lastTxAgeMs:999999,lastTxValue:0};
-  const profile={setupMode:false,migrationNotice:false,profile:model,topology,turn,topologyName,canA,canB,nagSupported,nagTorqueSupported,nagTsl9Supported,advancedEapSupported,euUnlockSupported:true,pedalMapSupported,apDriveProfileSupported:pedalMapSupported};
+  const profile={setupMode,migrationNotice:false,profile:model,topology,turn,topologyName,canA,canB,nagSupported,nagTorqueSupported,nagTsl9Supported,advancedEapSupported,euUnlockSupported:true,pedalMapSupported,apDriveProfileSupported:pedalMapSupported};
   const features={lab:true,s3xy:true,doorCancel:false,bannedSupported:![1,6].includes(model),banned:false,tlsscRestoreSupported:true,tlsscRestore:false,pedalMapSupported,apDriveProfileSupported:pedalMapSupported,apDriveProfile:false,apDriveProfileRegenRaw:10};
   const s3xy={bluetoothEnabled:true,bleInitialized:true,autoEnabled:true,pairedCount:2,connectedCount:2,maxDevices:3,devices:[{id:1,name:'Driver Button',address:'AA:BB:CC:DD:EE:FF',state:'READY',connected:true,secure:true,subscribed:true,autoConnect:true,rssi:-48,notifyCount:27,singleAction:'left_blinker',doubleAction:'right_blinker',longAction:'noa_cancel'}],ulcTxOk:0,ulcTxFail:0,ulcAccepted:0,ulcBlocked:0,ulcLastDir:0};
   const r79={fixedPolicy:true,txState:apActive?'ACTIVE':'SUSPENDED',txReason:apActive?'AP engaged':'AP OFF',gearName:'D',dasStateValid:true,dasState,txOk:42118,txFail:0,lastTxValid:true,lastTxAgeMs:apActive?12:13900,transport:'CAN B · '+canB,periodic:'20 Hz',smartMode:1,bit18Mode:1,bit18ModeName:'FORCE 0',runtimeState:apActive?'ACTIVE':'SUSPENDED',stockTemplateValid:true,stockMux1Rx:90222,fastAttempts:42118,fastTxOk:42118,fastTxFail:0,periodicTxOk:48069,periodicTxFail:0,quietArm:12,quietFire:12,quietGuardSkip:0};
@@ -1059,39 +1042,6 @@ html[data-theme="dark"] #t2PreviewControls :is(.previewApChoices,.previewModelCh
 </script>
 </head>
 <body class="t2-2027" data-ap="STANDBY">
-<aside aria-label="Preview controls" id="t2PreviewControls">
-  <div class="previewControlsEyebrow">PREVIEW CONTROLS</div>
-  <div class="previewControlsTitle">Home simulator</div>
-  <div class="previewControlsLabel">AP state</div>
-  <div aria-label="AP state" class="previewApChoices" role="group">
-    <button data-preview-ap="OFF" type="button">OFF</button>
-    <button data-preview-ap="AUTOSTEER" type="button">AUTOSTEER</button>
-    <button data-preview-ap="NOA" type="button">NOA</button>
-  </div>
-  <div class="previewControlsLabel">Vehicle model</div>
-  <div aria-label="Vehicle model" class="previewModelChoices" role="group">
-    <button data-preview-model="1" type="button">Model Y L</button>
-    <button data-preview-model="2" type="button">Y Juniper</button>
-    <button data-preview-model="3" type="button">Y Legacy</button>
-    <button data-preview-model="4" type="button">3 Highland</button>
-    <button data-preview-model="5" type="button">3 Legacy</button>
-  </div>
-  <div class="previewControlsLabel">CAN topology</div>
-  <div aria-label="CAN topology" class="previewTopologyChoices" role="group">
-    <button data-preview-topology="1" type="button">Party + VH</button>
-    <button data-preview-topology="2" type="button">Body + Chassis</button>
-    <button data-preview-topology="3" type="button">Party + Chassis</button>
-  </div>
-  <div id="previewTurnWrap">
-    <div class="previewControlsLabel">Turn controls</div>
-    <div aria-label="Turn controls" class="previewTurnChoices" role="group">
-      <button data-preview-turn="1" type="button">Stalk</button>
-      <button data-preview-turn="2" type="button">Stalkless</button>
-    </div>
-  </div>
-  <p class="previewControlsNote">Preview data only. Selection does not change firmware settings or send CAN.</p>
-</aside>
-
 <section aria-label="Vehicle profile setup" class="setupShell" id="vehicleSetup">
 <div class="setupInner">
 <div class="setupTop"><div class="setupBrand">TESLA UNLOCK</div><div class="setupMode" id="setupModeLabel">PROFILE SETUP MODE</div></div>
@@ -2965,51 +2915,4 @@ q('tlsscRestoreToggle').onchange=e=>{if(e.target.checked){e.target.checked=false
 })();</script>
 
 
-<script id="v38-preview-controls-script">
-(()=>{
-  const state=window.__t2PreviewState;
-  if(!state)return;
-  const q=id=>document.getElementById(id);
-  function navigate(values){
-    const url=new URL(location.href);
-    const next={...state,...values};
-    if(next.model===1)next.topology=1;
-    else if(next.topology===1)next.topology=2;
-    next.turn=next.topology===3?0:next.model===4?(next.turn===2?2:1):1;
-    url.searchParams.set('previewAp',next.ap);
-    url.searchParams.set('previewModel',String(next.model));
-    url.searchParams.set('previewTopology',String(next.topology));
-    url.searchParams.set('previewTurn',String(next.turn));
-    location.assign(url.href);
-  }
-  const apButtons=[...document.querySelectorAll('#t2PreviewControls [data-preview-ap]')];
-  apButtons.forEach(button=>{
-    button.setAttribute('aria-pressed',String(button.dataset.previewAp===state.ap));
-    button.onclick=()=>{
-      window.__t2PreviewSetAp(button.dataset.previewAp);
-      apButtons.forEach(item=>item.setAttribute('aria-pressed',String(item.dataset.previewAp===state.ap)));
-      try{const url=new URL(location.href);url.searchParams.set('previewAp',state.ap);history.replaceState(null,'',url.href)}catch(e){}
-      if(typeof showPage==='function')showPage('home');
-      else if(typeof forcePoll==='function')forcePoll();
-    };
-  });
-  document.querySelectorAll('#t2PreviewControls [data-preview-model]').forEach(button=>{
-    const model=Number(button.dataset.previewModel);
-    button.setAttribute('aria-pressed',String(model===state.model));
-    button.onclick=()=>navigate({model,topology:model===1?1:2,turn:model===4?2:1});
-  });
-  document.querySelectorAll('#t2PreviewControls [data-preview-topology]').forEach(button=>{
-    const topology=Number(button.dataset.previewTopology);
-    button.hidden=state.model===1?topology!==1:topology===1;
-    button.setAttribute('aria-pressed',String(topology===state.topology));
-    button.onclick=()=>navigate({topology,turn:state.model===4?2:1});
-  });
-  q('previewTurnWrap').hidden=!(state.model===4&&state.topology===2);
-  document.querySelectorAll('#t2PreviewControls [data-preview-turn]').forEach(button=>{
-    const turn=Number(button.dataset.previewTurn);
-    button.setAttribute('aria-pressed',String(turn===state.turn));
-    button.onclick=()=>navigate({turn});
-  });
-})();
-</script>
 </body></html>

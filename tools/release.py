@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "tools" / "build_dashboard.py"
-VERSION = "3.30.3-ws2ch.4"
+
+
+def firmware_version() -> str:
+    """Read the version from the sketch: one source of truth for every artifact."""
+    ino = next(ROOT.glob("*.ino"))
+    m = re.search(r'#define\s+FW_VERSION\s+"v([^"]+)"',
+                  ino.read_text(encoding="utf-8"))
+    if not m:
+        raise SystemExit(f"FW_VERSION not found in {ino.name}")
+    return m.group(1)
+
+
+VERSION = firmware_version()
 RELEASE_TAG = f"v{VERSION}"
 FQBN = (
     "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,"

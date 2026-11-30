@@ -51,8 +51,15 @@ The dashboard uses an iOS-style grouped layout, with a settings filter strip
 (`All / Assist / Lane & steering / R79 / Body & climate / Lab / System`) that only
 hides rows and never changes a value.
 
-`demo/` (feature overview) and `demo/dashboard.html` (offline console) are pure
-front-end mocks on the Pages site, so the UI can be inspected before flashing.
+Nothing to flash to look around — both are pure front-end mocks:
+
+- Feature overview: <https://halfbilt.github.io/t2can-waveshare-2ch/demo/>
+- Offline console: <https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html>
+
+The console follows the real boot order: pick a vehicle, pick the CAN topology
+that matches the wiring you actually installed, save, and only then does the
+normal dashboard appear. What you see in the demo is what the flashed unit
+shows.
 
 **Check for updates** lives under Settings → Firmware Update. `Check now` only
 reads release metadata; `Install update` stops CAN first, verifies size and

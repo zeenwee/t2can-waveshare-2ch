@@ -48,7 +48,10 @@
 
 ## 下载与刷写
 
-- 网页刷写（推荐，Chrome / Edge）：仓库 Pages 上的安装器，或 `web/` 目录
+- 先看界面（不刷机）：[功能总览](https://halfbilt.github.io/t2can-waveshare-2ch/demo/) ·
+  [离线控制台](https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html)
+  （纯前端 mock，首次进入先选车型和接线）
+- 网页刷写（推荐，Chrome / Edge）：[在线安装器](https://halfbilt.github.io/t2can-waveshare-2ch/)，或 `web/` 目录
 - 线刷整片：`esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.4-zh.factory.bin`
 - 已有网络时 OTA：控制面板 → 固件更新 → 上传 `...-zh.app.bin`
 

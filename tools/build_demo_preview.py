@@ -3,7 +3,6 @@
 
 import argparse
 import base64
-import re
 from pathlib import Path
 
 
@@ -34,19 +33,14 @@ def main() -> None:
     shim_path = ROOT / "tools" / "demo_api_snippet.js"
     mock = (shim_path if shim_path.is_file()
             else ROOT / "tools" / "v38_preview_mock.js").read_text(encoding="utf-8")
-    controls_css = (ROOT / "tools" / "v38_preview_controls.css").read_text(encoding="utf-8")
-    controls_html = (ROOT / "tools" / "v38_preview_controls.html").read_text(encoding="utf-8")
-    controls_js = (ROOT / "tools" / "v38_preview_controls.js").read_text(encoding="utf-8")
+    # The preview sidebar is gone. It injected an "AP state" control that
+    # the firmware never had, which made the demo look different from the
+    # product. The page now starts at the real first-boot setup instead.
     html = html.replace(
         "</head>",
-        '<style id="v38-preview-controls-style">\n' + controls_css + "</style>\n"
-        + '<script id="v38-production-preview-api">\n' + mock + "</script>\n</head>",
+        '<script id="v38-production-preview-api">\n' + mock + "</script>\n</head>",
         1,
     )
-    html, body_count = re.subn(r"(<body\b[^>]*>)", lambda match: match.group(1) + "\n" + controls_html, html, count=1)
-    if body_count != 1:
-        raise RuntimeError("Dashboard body tag not found")
-    html = html.replace("</body>", '<script id="v38-preview-controls-script">\n' + controls_js + "</script>\n</body>", 1)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(html, encoding="utf-8")
     print(f"preview={args.output} bytes={args.output.stat().st_size}")
