@@ -5,6 +5,9 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <nvs_flash.h>
+#include <esp_netif.h>
+#include "dhcpserver/dhcpserver.h"
+#include "dhcpserver/dhcpserver_options.h"
 #include <esp_system.h>
 #include <esp_heap_caps.h>
 #include <freertos/semphr.h>
@@ -67,7 +70,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.30.3-ws2ch.4"
+#define FW_VERSION "v3.30.3-ws2ch.5"
 
 #include "continuous_ap_fsm_pure.h"
 #include "ota_rollback.h"

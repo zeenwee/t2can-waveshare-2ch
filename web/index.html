@@ -42,7 +42,7 @@
 <main>
   <h1>Waveshare ESP32-S3-CAN-2CH 网页刷写</h1>
   <p class="sub">适用于 Waveshare ESP32-S3-CAN-2CH 与 -2CH-U（同一块板，后者带外置天线）。
-     固件版本 <code>3.30.3-ws2ch.4</code><span class="tag">16 MB</span></p>
+     固件版本 <code>3.30.3-ws2ch.5</code><span class="tag">16 MB</span></p>
 
   <div class="card">
     <h2>先看界面和功能</h2>
@@ -62,7 +62,7 @@
   <div class="card">
     <h2>选择界面语言并刷入</h2>
     <p class="note">首次刷写、换板、救砖都用这里；已经能上网的正常升级请走控制面板里的 OTA。
-       进程条走完会提示断电重启，重启后连 <code>T2CAN-XXXX</code> 热点（密码 <code>12345678</code>），
+       进程条走完会提示断电重启，重启后连 <code>WIFI-5G</code> 热点（密码 <code>wt11112222</code>），
        手机会自动弹出控制面板。</p>
     <div class="row" style="margin-top:14px">
       <esp-web-install-button manifest="manifest-zh.json">
@@ -102,7 +102,7 @@
   <div class="card">
     <h2>刷完之后</h2>
     <ol>
-      <li>连 <code>T2CAN-XXXX</code>（密码 <code>12345678</code>），控制面板应自动弹出；没弹就开 <code>http://192.168.4.1</code>。</li>
+      <li>连 <code>WIFI-5G</code>（密码 <code>wt11112222</code>），控制面板应自动弹出；没弹就开 <code>http://192.168.4.1</code>。</li>
       <li>选车型和拓扑：常规 3/Y 选 <b>Body + Chassis</b>（EAP 类功能需要车身在 CAN A）。</li>
       <li>先在 <b>Listen-Only</b> 下确认两路都能收到帧，再开注入。</li>
       <li>想免重启：在设置里同时打开 <b>恢复 TLSSC</b> 和 <b>封禁车辆 · 0x331 免重启</b>，先跑一趟让车自己发 0x331 把载荷存进 NVS。</li>

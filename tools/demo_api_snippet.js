@@ -10,6 +10,7 @@
   // No AP state selector: the firmware has no such control, so the demo does
   // not fake one. The offline preview always starts with AP off.
   let ap='OFF';
+let demoNapt=true;
   let dasState={OFF:0,AUTOSTEER:3,NOA:5}[ap],apActive=ap!=='OFF',noaActive=ap==='NOA';
   const topologyName={1:'Party + VH',2:'Body + Chassis',3:'Party + Chassis'}[topology];
   const canA=topology===2?'BODY':'PARTY',canB=topology===1?'VH':'CHASSIS';
@@ -102,8 +103,8 @@
     if(path.startsWith('/api/s3xy/device/action')){const device=s3xy.devices[Number(params.get('slot')||0)];if(device)device[params.get('gesture')+'Action']=params.get('action');return send({ok:true});}
     if(path.startsWith('/api/lab/driver-window/'))return send({ok:true,supported:model!==6&&topology===2,available:topology===2,pending:false,framesSent:0,requests:0,completed:0,txOk:0,txFail:0,blocked:0,availability:'READY',lastResult:'DEMO'});
     if(path==='/api/nag/h-profile/stats')return send({ok:true,config:{},presets:[],editable:true});
-    if(path==='/api/fwupdate/status')return send({current:'3.30.3-ws2ch.4 DEMO',repo:'HalfBilt/t2can-waveshare-2ch',auto:false,checked:true,latest:'v3.30.3-ws2ch.4',error:'',checkedAgeMs:65000,newer:false,autoInstallable:true,assetBytes:1896368,state:'idle',installTag:'',installError:'',installBytes:0,installTotal:0});
-    if(path==='/api/fwupdate/check')return send({ok:true,current:'3.30.3-ws2ch.4 DEMO',latest:'v3.30.3-ws2ch.4',newer:false,autoInstallable:true,error:''});
+    if(path==='/api/fwupdate/status')return send({current:'3.30.3-ws2ch.5 DEMO',repo:'HalfBilt/t2can-waveshare-2ch',auto:false,checked:true,latest:'v3.30.3-ws2ch.5',error:'',checkedAgeMs:65000,newer:false,autoInstallable:true,assetBytes:1896368,state:'idle',installTag:'',installError:'',installBytes:0,installTotal:0});
+    if(path==='/api/fwupdate/check')return send({ok:true,current:'3.30.3-ws2ch.5 DEMO',latest:'v3.30.3-ws2ch.5',newer:false,autoInstallable:true,error:''});
     if(path==='/api/fwupdate/auto')return send({ok:true,auto:true});
     if(path==='/api/fwupdate/install')return send({ok:false,error:'demo build: flashing is disabled'});
     if(path==='/api/ota/status')return send({ok:true,busy:false,state:'IDLE'});
@@ -112,7 +113,8 @@
 
     if(routePath==='/api/profile/status')return send(profile);
     if(routePath==='/api/features/status')return send(features);
-    if(routePath==='/api/wifi/status')return send({ok:true,ssid:'T2CAN-DEMO',ip:'192.168.4.1',passwordIsDefault:false});
+    if(routePath==='/api/wifi/status')return send({ok:true,ssid:'T2CAN-DEMO',ip:'192.168.4.1',passwordIsDefault:false,mode:'AP',apIp:'192.168.4.1',apActive:true,apClients:1,apChannel:6,staJoinInFlight:false,staWaitForApIdle:true,napt:demoNapt,relay:demoNapt,relayDnsOk:true,probing:false,naptTries:1,naptError:'',sta:{enabled:true,configured:true,ssid:'CAR-HOTSPOT',connected:true,ip:'10.0.0.87',rssi:-56,hostname:'t2can',url:'http://t2can.local/'}});
+    if(routePath==='/api/wifi/sta/napt'){demoNapt=u.searchParams.get('on')!=='0'&&u.searchParams.get('on')!=='false';return send({ok:true,napt:demoNapt});}
     if(routePath==='/api/country/stats')return send(country);
     if(routePath==='/api/country/update'){country.countryMode=Number(u.searchParams.get('mode'));return send(country);}
     if(routePath==='/api/nag/config')return send(nag);

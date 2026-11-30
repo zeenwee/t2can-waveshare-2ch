@@ -1587,7 +1587,14 @@ static String wifiApActivePassword;
 // The on-board AP is never torn down, so it remains the recovery path when
 // the uplink is unreachable or the hotspot uses client isolation.
 static const char *const T2CAN_MDNS_HOST = "t2can";
+// Factory default dashboard AP. Fixed on purpose: the panel then always shows
+// up as the same network after a reflash or a factory reset, instead of a
+// per-board T2CAN-XXXX name the user has to rediscover. A custom SSID/password
+// saved from the dashboard overrides it and survives reboots.
+static const char *const T2CAN_AP_DEFAULT_SSID = "WIFI-5G";
+static const char *const T2CAN_AP_DEFAULT_PASSWORD = "wt11112222";
 static const char *const T2CAN_WIFI_STA_NS = "wifista";
+static const char *const T2CAN_WIFI_NAPT_KEY = "napt";
 
 static bool wifiStaEnabled = false;      // user asked for an uplink
 static String wifiStaActiveSsid;         // "" = nothing configured
@@ -1596,12 +1603,72 @@ static uint8_t wifiStaFailCount = 0;
 static uint32_t wifiStaRetryAtMs = 0;    // millis() based, wrap-safe compare
 static bool wifiStaMdnsReady = false;
 static bool wifiStaLastConnected = false;  // for mDNS rebind on link change
+// In AP-first deployments the uplink is optional and may be unusable in the
+// car (out-of-range hotspot, client isolation, wrong password). The AP must
+// never be the thing that disappears, so joins are deferred and rate-limited.
+static uint32_t wifiStaNextAttemptMs = 0;
+static bool wifiStaJoinInFlight = false;
+static uint32_t wifiStaJoinStartedMs = 0;
+static bool wifiStaUplinkEverUp = false;
+static uint8_t wifiApChannelUsed = 6;
+// An explicit "connect now" from the dashboard may start one join even while a
+// phone is associated to the AP. Background retries never do, so an idle unit
+// cannot retune the radio under a phone that is mid-request.
+static bool wifiStaUserForced = false;
+static bool wifiStaWaitLogged = false;
+// Watchdog state for the AP itself. After a failed join the driver can leave
+// the radio parked on the scanned channel with no beacon; the AP then looks
+// "gone" to a phone and only a reboot used to bring it back.
+static uint32_t wifiApHealthMs = 0;
+static uint8_t wifiApHealthFails = 0;
+// Number of pinned-channel join attempts that failed in this session. A car
+// hotspot may hop channels; after two misses the join falls back to a normal
+// scan (which is gated on an idle AP) instead of failing forever.
+static uint8_t wifiStaPinnedFails = 0;
+static bool wifiStaJoinPinned = false;   // current attempt did not scan
+// Per-channel micro-probe, transplanted from P4can's p4_uplink.h. A full scan
+// parks the radio away from the AP for 1-2 s, which is long enough for a phone
+// to drop and lose the dashboard. One slice is 40 ms with a gap of several
+// beacon intervals between slices, so the AP keeps beaconing on its channel.
+static bool wifiStaProbing = false;
+static bool wifiStaProbeWaiting = false;
+static uint8_t wifiStaProbeChannels[24] = {};
+static uint8_t wifiStaProbeCount = 0;
+static uint8_t wifiStaProbeIndex = 0;
+static uint32_t wifiStaProbeNextMs = 0;
+static uint32_t wifiStaProbeStepMs = 0;
+static uint8_t wifiStaLastHitChannel = 0;
+
+static const uint8_t WIFI_STA_PROBE_SLICE_MS = 40u;
+static const uint32_t WIFI_STA_PROBE_GAP_IDLE_MS = 260u;
+static const uint32_t WIFI_STA_PROBE_GAP_BUSY_MS = 900u;
+// NAPT relay (P4can's p4_uplink.h approach): the phone can stay on the
+// dashboard AP and still reach the internet through the joined uplink.
+// Requires lwIP IP_FORWARD + NAPT, which this core provides.
+static bool wifiNaptEnabled = false;   // user toggle
+static bool wifiNaptActive = false;    // actually forwarding right now
+static bool wifiNaptDnsOk = false;
+static uint32_t wifiNaptTries = 0;
+static char wifiNaptError[24] = "";
+
+// A join attempt that has not reached WL_CONNECTED after this long is treated
+// as failed and released; otherwise a flat "connecting" state would block all
+// retries forever when the hotspot is simply not there yet.
+static const uint32_t WIFI_STA_JOIN_TIMEOUT_MS = 15000u;
+// Extra settle time after the AP starts before the first join attempt. The
+// AP needs to be beaconing first; a scan started immediately can move the
+// radio off the AP channel while the phone is still looking for the SSID.
+static const uint32_t WIFI_STA_FIRST_JOIN_DELAY_MS = 30000u;
+// ESP32-S3 has one radio: AP and STA must share a channel. Joining an uplink
+// while a phone is on the AP forces the AP onto the uplink's channel, and the
+// phone drops exactly when the user is mid-configuration. So joins are only
+// attempted when nobody is associated to the AP.
+static uint8_t wifiApClientCount = 0;
 
 static const char *wifiStaModeName() {
-  if (WiFi.status() == WL_CONNECTED) {
-    return wifiApActiveSsid.length() ? "AP_STA" : "STA";
-  }
-  return "AP";
+  // Report the real uplink, not the last join state: "AP_STA" must only be
+  // shown once the STA side actually got an address.
+  return (WiFi.status() == WL_CONNECTED) ? "AP_STA" : "AP";
 }
 
 static void wifiStaStartMdnsOnce() {
@@ -1631,45 +1698,204 @@ static void wifiMdnsRebind() {
 
 // Called from the web task loop. Bounded work, no blocking waits: a failed
 // uplink must never delay CAN, OTA or the AP.
+// Declared here because the AP watchdog below runs before the AP helpers are
+// defined further down the file.
+static void wifiApBuildDefaultSsid(String &ssid);
+static void wifiApLoadConfig(String &ssid, String &password);
+static bool wifiApStartOnce(const String &ssid, const String &password,
+                            uint8_t channel);
+static void wifiApPersistChannel(uint8_t channel);
+static bool wifiStaKnownChannel(uint8_t *channel);
+static void wifiStaPersistChannel(const String &ssid, uint8_t channel);
+static void wifiStaProbeBegin();
+static bool wifiStaProbeStep();
+static void wifiNaptService(bool uplinkUp);
+
+static bool wifiApLooksDown() {
+  if (!wifiApActiveSsid.length()) return true;
+  if (WiFi.channel() == 0) return true;
+  return (uint32_t)WiFi.softAPIP() == 0u;
+}
+
+// Re-raise the dashboard AP without touching the STA configuration. Used only
+// when the AP reports down and no phone is associated: at that point the
+// recovery path itself is broken, and re-creating it is strictly better than
+// waiting for the user to power-cycle the car.
+static bool wifiApReArm() {
+  String ssid = wifiApActiveSsid;
+  String password = wifiApActivePassword;
+  if (!ssid.length() || !password.length()) wifiApLoadConfig(ssid, password);
+  T2CAN_SERIAL_PRINTF("WiFi: AP down with no clients, re-arming on channel %u\n",
+                      (unsigned)wifiApChannelUsed);
+  WiFi.softAPdisconnect(false);
+  vTaskDelay(pdMS_TO_TICKS(60));
+  WiFi.mode(WIFI_AP_STA);
+  vTaskDelay(pdMS_TO_TICKS(60));
+  if (wifiApStartOnce(ssid, password, wifiApChannelUsed)) return true;
+  String fallbackSsid;
+  wifiApBuildDefaultSsid(fallbackSsid);
+  return wifiApStartOnce(fallbackSsid, String(T2CAN_AP_DEFAULT_PASSWORD), wifiApChannelUsed);
+}
+
 static void wifiStaService() {
   if (!wifiStaEnabled || !wifiStaActiveSsid.length()) {
     // No uplink configured at all: the AP is the only network, so the captive
     // lure is harmless and helps the phone open the dashboard by itself.
     captivePortalSync(false);
+    wifiMdnsRebind();
     return;
   }
   if (otaInProgress) return;
+  // The AP is the primary path: its channel only moves when the driver itself
+  // reports a different one, and a join never tears the AP down. Sampling is
+  // skipped while a join is in flight: WiFi.channel() then reports the channel
+  // being scanned, and using that would pin the next AP start to a channel the
+  // phone is not on.
+  if (!wifiStaJoinInFlight) {
+    const uint8_t apChannel = WiFi.channel();
+    if (apChannel >= 1 && apChannel <= 13) wifiApChannelUsed = apChannel;
+  }
+  wifiApClientCount = WiFi.softAPgetStationNum();
+  // Nothing is associated and the AP does not even hold an address: the join
+  // path left the radio unusable. Re-arm after a couple of consecutive polls
+  // so a transient reading during a mode change is not acted on.
+  if (!wifiStaJoinInFlight && wifiApClientCount == 0 && wifiApLooksDown()) {
+    if (wifiApHealthFails < 200u) wifiApHealthFails++;
+    // Re-arm at most once every 30 s: enough to recover from a failed join
+    // leaving the radio parked, cheap enough not to churn the driver.
+    if (wifiApHealthFails >= 3u && (uint32_t)(millis() - wifiApHealthMs) >= 30000u) {
+      wifiApHealthFails = 0;
+      wifiApHealthMs = millis();
+      wifiApReArm();
+    }
+  } else {
+    wifiApHealthFails = 0;
+  }
+  // Release a join that has been in flight too long before deciding anything.
+  if (wifiStaJoinInFlight &&
+      (uint32_t)(millis() - wifiStaJoinStartedMs) >= WIFI_STA_JOIN_TIMEOUT_MS &&
+      WiFi.status() != WL_CONNECTED) {
+    wifiStaJoinInFlight = false;
+    wifiStaFailCount = wifiStaFailCount < 3u ? (uint8_t)(wifiStaFailCount + 1u) : 3u;
+    if (wifiStaJoinPinned && wifiStaPinnedFails < 3u) wifiStaPinnedFails++;
+    wifiStaNextAttemptMs = millis() + (20000u << (wifiStaFailCount - 1u));
+    wifiStaUserForced = false;
+    T2CAN_SERIAL_PRINTF("WiFi: STA join timed out for SSID=%s, retry in %u s\n",
+                        wifiStaActiveSsid.c_str(),
+                        (unsigned)((20000u << (wifiStaFailCount - 1u)) / 1000u));
+  }
   const bool uplinkUp = (WiFi.status() == WL_CONNECTED);
+  if (uplinkUp) wifiStaProbing = false;
+  // Advance the per-channel probe. It never blocks: each call either starts a
+  // 40 ms slice, reads the result, or advances the cursor.
+  if (wifiStaProbing && !uplinkUp) {
+    if (wifiStaProbeStep()) {
+      wifiStaProbeWaiting = false;
+    }
+  }
   // Stop the DNS lure while an uplink exists, restore it when the uplink is
   // gone. Without this the phone keeps having every name answered by the
   // module even after the module joined the car hotspot.
   captivePortalSync(uplinkUp);
+  wifiNaptService(uplinkUp);
   if (uplinkUp) {
+    if (!wifiStaUplinkEverUp) {
+      wifiStaUplinkEverUp = true;
+      // A successful join retunes the shared radio to the uplink channel.
+      // Persist it so the next power-up raises the AP straight on that channel
+      // instead of forcing the phone to hunt for a moved AP.
+      const uint8_t joinedChannel = WiFi.channel();
+      if (joinedChannel >= 1 && joinedChannel <= 13) {
+        // Remember per SSID so switching between home and the car hotspot does
+        // not have to scan every time.
+        wifiStaPersistChannel(wifiStaActiveSsid, joinedChannel);
+        if (joinedChannel != wifiApChannelUsed) {
+          wifiApChannelUsed = joinedChannel;
+          wifiApPersistChannel(joinedChannel);
+          T2CAN_SERIAL_PRINTF("WiFi: AP follows uplink to channel %u\n",
+                              (unsigned)joinedChannel);
+        }
+      }
+      T2CAN_SERIAL_PRINTF("WiFi: uplink up (%s), AP stays on channel %u\n",
+                          WiFi.localIP().toString().c_str(), (unsigned)wifiApChannelUsed);
+    }
+    wifiStaJoinInFlight = false;
     wifiStaFailCount = 0;
-    wifiStaRetryAtMs = millis() + 10000u;
+    wifiStaPinnedFails = 0;
+    wifiStaNextAttemptMs = millis() + 10000u;
+    wifiStaRetryAtMs = wifiStaNextAttemptMs;
     wifiStaStartMdnsOnce();
     wifiMdnsRebind();
     return;
   }
+  if (wifiStaUplinkEverUp) {
+    wifiStaUplinkEverUp = false;
+    wifiStaFailCount = 0;
+    wifiStaNextAttemptMs = millis() + 10000u;
+    T2CAN_SERIAL_PRINTF("WiFi: uplink lost, AP still up on channel %u\n",
+                        (unsigned)wifiApChannelUsed);
+  }
   wifiMdnsRebind();
-  if ((int32_t)(millis() - wifiStaRetryAtMs) < 0) return;
-  // Backoff 20 s -> 40 s -> 80 s (then capped at 80 s). Retrying faster does
-  // not help a wrong password and only burns power in a parked car.
+  // A join already running is left alone; esp_wifi_connect() is asynchronous
+  // and restarting it every pass is what used to keep the radio scanning.
+  if (wifiStaJoinInFlight) return;
+  // The probe owns the radio until its sweep finishes or finds the SSID.
+  if (wifiStaProbing) return;
+  if (wifiStaNextAttemptMs && (int32_t)(millis() - wifiStaNextAttemptMs) < 0) return;
+  // A join on a known channel needs no scan. When that channel is the AP's own
+  // channel the radio does not even retune, so a phone keeps its session. A
+  // free scan is not safe: it moves the radio across channels and the phone
+  // loses the AP. That is the "connected once, then the device disappears"
+  // failure, so free scans wait for an empty AP.
+  uint8_t knownChannel = 0;
+  const bool channelKnown = wifiStaKnownChannel(&knownChannel) &&
+                            wifiStaPinnedFails < 2u;
+  const uint8_t joinChannel = channelKnown ? knownChannel : wifiApChannelUsed;
+  const bool pinnedJoin = (joinChannel >= 1 && joinChannel <= 13 &&
+                           wifiStaPinnedFails < 2u);
+  // A scan-free join is always safe. A scan-based one now uses micro-probes,
+  // which keep the AP beaconing, so it no longer needs to wait for an empty
+  // AP either: only the gap between slices gets longer while a phone is on.
+  if (!pinnedJoin && wifiApClientCount > 0 && !wifiStaUserForced) {
+    if (!wifiStaWaitLogged) {
+      wifiStaWaitLogged = true;
+      T2CAN_SERIAL_PRINTF("WiFi: probing %s in slices (%u phone(s) on AP)\n",
+                          wifiStaActiveSsid.c_str(), (unsigned)wifiApClientCount);
+    }
+  }
+  wifiStaWaitLogged = false;
+  wifiStaUserForced = false;
+  // Back off 10 s -> 20 s -> 40 s (then capped at 40 s). A parked attempt is
+  // cheap because the AP stays up; too long a delay would make a hotspot that
+  // appears late look "unreachable until reboot".
   if (wifiStaFailCount < 3u) wifiStaFailCount++;
-  const uint32_t backoffMs = 20000u << (wifiStaFailCount - 1u);
-  wifiStaRetryAtMs = millis() + backoffMs;
+  const uint32_t backoffMs = 10000u << (wifiStaFailCount - 1u);
+  wifiStaNextAttemptMs = millis() + WIFI_STA_JOIN_TIMEOUT_MS + backoffMs;
+  wifiStaRetryAtMs = wifiStaNextAttemptMs;
   T2CAN_SERIAL_PRINTF("WiFi: STA retry %u for SSID=%s\n",
                       (unsigned)wifiStaFailCount, wifiStaActiveSsid.c_str());
-  WiFi.disconnect(false, false);
-  WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str());
+  if (pinnedJoin) {
+    // No scan: the radio stays where it is, so a phone on the AP is not
+    // dropped. This is what makes a power-up in the car behave like a plain
+    // softAP instead of "connect, then vanish".
+    T2CAN_SERIAL_PRINTF("WiFi: joining %s on channel %u (known=%d)\n",
+                        wifiStaActiveSsid.c_str(), (unsigned)joinChannel,
+                        (int)channelKnown);
+    WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str(),
+               (int32_t)joinChannel);
+  } else {
+    T2CAN_SERIAL_PRINTF("WiFi: joining %s by scan\n", wifiStaActiveSsid.c_str());
+    wifiStaProbeBegin();
+    // The probe starts the association once a slice finds the SSID; begin()
+    // is not called here so the radio is never parked across all channels.
+  }
+  wifiStaJoinInFlight = true;
+  wifiStaJoinStartedMs = millis();
+  wifiStaJoinPinned = pinnedJoin;
 }
 
 static void wifiApBuildDefaultSsid(String &ssid) {
-  uint8_t mac[6] = {0};
-  WiFi.softAPmacAddress(mac);
-  char buf[24];
-  snprintf(buf, sizeof(buf), "T2CAN-%02X%02X", mac[4], mac[5]);
-  ssid = buf;
+  ssid = T2CAN_AP_DEFAULT_SSID;
 }
 
 static bool wifiApTextHasControl(const String &v) {
@@ -1698,14 +1924,19 @@ static bool wifiApConfigValid(const String &ssid, const String &password, String
 
 static void wifiApLoadConfig(String &ssid, String &password) {
   wifiApBuildDefaultSsid(ssid);
-  password = "12345678";
+  password = T2CAN_AP_DEFAULT_PASSWORD;
   Preferences p;
   if (p.begin("wifiap", true)) {
     const String storedSsid = p.getString("ssid", "");
     const String storedPass = p.getString("pass", "");
     p.end();
     String ignored;
-    if (wifiApConfigValid(storedSsid, storedPass, &ignored)) {
+    // Boards flashed before the fixed default still hold a T2CAN-XXXX name in
+    // NVS; that is the old auto-generated default, not a user choice, so it is
+    // replaced by the factory name instead of hiding it forever.
+    const bool looksAutoGenerated =
+        storedSsid.startsWith("T2CAN-") && storedSsid.length() == 11;
+    if (!looksAutoGenerated && wifiApConfigValid(storedSsid, storedPass, &ignored)) {
       ssid = storedSsid;
       password = storedPass;
     }
@@ -1721,6 +1952,146 @@ static bool wifiApPersistConfig(const String &ssid, const String &password) {
   return a > 0 && b > 0;
 }
 
+// The AP and the uplink share one radio on the ESP32-S3, so they can only be
+// on the same channel. Remembering the channel the uplink ended up on means
+// the next power-up raises the AP directly on it: the radio never has to
+// retune, and a phone that cached T2CAN-XXXX still finds it.
+static void wifiApLoadChannel() {
+  Preferences p;
+  if (!p.begin("wifiap", true)) return;
+  const uint8_t ch = (uint8_t)p.getUChar("apch", 0);
+  p.end();
+  if (ch >= 1 && ch <= 13) wifiApChannelUsed = ch;
+}
+
+static void wifiApPersistChannel(uint8_t channel) {
+  if (channel < 1 || channel > 13) return;
+  Preferences p;
+  if (!p.begin("wifiap", false)) return;
+  p.putUChar("apch", channel);
+  p.end();
+}
+
+// Channels are remembered per SSID, not globally: a home router on 1 and a car
+// hotspot on 11 must not keep overwriting each other. Without a match the join
+// simply scans (gated on an idle AP), exactly like a first-time setup.
+// NVS keys cap at 15 bytes, so the SSID is folded into a short stable key.
+static String wifiStaChannelKey(const String &ssid) {
+  uint32_t hash = 2166136261u;
+  for (size_t i = 0; i < ssid.length(); i++) {
+    hash ^= (uint8_t)ssid[i];
+    hash *= 16777619u;
+  }
+  char buf[12];
+  snprintf(buf, sizeof(buf), "ch%08lX", (unsigned long)hash);
+  return String(buf);
+}
+
+static bool wifiStaKnownChannel(uint8_t *channel) {
+  Preferences p;
+  if (!p.begin(T2CAN_WIFI_STA_NS, true)) return false;
+  const uint8_t ch = (uint8_t)p.getUChar(
+      wifiStaChannelKey(wifiStaActiveSsid).c_str(), 0);
+  p.end();
+  if (ch < 1 || ch > 13) return false;
+  *channel = ch;
+  return true;
+}
+
+static void wifiStaPersistChannel(const String &ssid, uint8_t channel) {
+  if (ssid.length() == 0 || channel < 1 || channel > 13) return;
+  Preferences p;
+  if (!p.begin(T2CAN_WIFI_STA_NS, false)) return;
+  p.putUChar(wifiStaChannelKey(ssid).c_str(), channel);
+  p.end();
+}
+
+// ─── NAPT relay (phone stays on the dashboard AP, module forwards) ─────────
+// Point the AP's DHCP DNS at the uplink's own resolver. Without this a phone
+// gets a lease but cannot resolve names, which looks like "connected but no
+// internet" and is the most commonly missed step in this design.
+static bool wifiNaptSyncDns() {
+  esp_netif_t *sta = WiFi.STA.netif();
+  esp_netif_t *ap = WiFi.AP.netif();
+  if (!sta || !ap) return false;
+  esp_netif_dns_info_t up = {};
+  bool valid = (esp_netif_get_dns_info(sta, ESP_NETIF_DNS_MAIN, &up) == ESP_OK) &&
+               up.ip.type == ESP_IPADDR_TYPE_V4 &&
+               up.ip.u_addr.ip4.addr != 0 &&
+               up.ip.u_addr.ip4.addr != (uint32_t)WiFi.softAPIP() &&
+               up.ip.u_addr.ip4.addr != (uint32_t)IPAddress(100, 100, 1, 1);
+  if (!valid) {
+    up = {};
+    up.ip.type = ESP_IPADDR_TYPE_V4;
+    up.ip.u_addr.ip4.addr = (uint32_t)IPAddress(223, 5, 5, 5);
+  }
+  esp_netif_dns_info_t backup = {};
+  backup.ip.type = ESP_IPADDR_TYPE_V4;
+  backup.ip.u_addr.ip4.addr = (up.ip.u_addr.ip4.addr == (uint32_t)IPAddress(223, 5, 5, 5))
+                                  ? (uint32_t)IPAddress(8, 8, 8, 8)
+                                  : (uint32_t)IPAddress(223, 5, 5, 5);
+  (void)esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &up);
+  (void)esp_netif_set_dns_info(ap, ESP_NETIF_DNS_BACKUP, &backup);
+  const esp_err_t stop = esp_netif_dhcps_stop(ap);
+  dhcps_offer_t offer = OFFER_DNS;
+  const esp_err_t opt = esp_netif_dhcps_option(
+      ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer));
+  const esp_err_t start = esp_netif_dhcps_start(ap);
+  return (stop == ESP_OK || stop == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) &&
+         opt == ESP_OK &&
+         (start == ESP_OK || start == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED);
+}
+
+static bool wifiNaptEnable() {
+  esp_netif_t *sta = WiFi.STA.netif();
+  esp_netif_t *ap = WiFi.AP.netif();
+  if (!sta || !ap) {
+    snprintf(wifiNaptError, sizeof(wifiNaptError), "no-netif");
+    return false;
+  }
+  // The uplink must be the default route, otherwise forwarded packets have no
+  // way out even though NAPT itself accepts them.
+  (void)WiFi.STA.setDefault();
+  const esp_err_t err = esp_netif_napt_enable(ap);
+  if (err != ESP_OK) {
+    snprintf(wifiNaptError, sizeof(wifiNaptError), "napt-%d", (int)err);
+    return false;
+  }
+  wifiNaptError[0] = '\0';
+  return true;
+}
+
+static void wifiNaptDisable() {
+  esp_netif_t *ap = WiFi.AP.netif();
+  if (ap) (void)esp_netif_napt_disable(ap);
+  wifiNaptActive = false;
+  wifiNaptDnsOk = false;
+}
+
+// Called once per wifiStaService pass. Enabling is cheap and idempotent, so a
+// re-join after the car hotspot reappears restores forwarding automatically.
+static void wifiNaptService(bool uplinkUp) {
+  if (!wifiNaptEnabled) return;
+  if (!uplinkUp) {
+    if (wifiNaptActive) {
+      wifiNaptDisable();
+      T2CAN_SERIAL_PRINTLN("WiFi: NAPT off (uplink down)");
+    }
+    return;
+  }
+  if (wifiNaptActive && wifiNaptDnsOk) {
+    // Re-assert cheaply; a re-created AP loses the NAPT binding.
+    if (!WiFi.STA.isDefault()) (void)WiFi.STA.setDefault();
+    return;
+  }
+  wifiNaptTries++;
+  wifiNaptDnsOk = wifiNaptSyncDns();
+  wifiNaptActive = wifiNaptEnable();
+  T2CAN_SERIAL_PRINTF("WiFi: NAPT %s dns=%d err=%s\n",
+                      wifiNaptActive ? "on" : "failed",
+                      (int)wifiNaptDnsOk, wifiNaptError);
+}
+
 // ─── Wi-Fi uplink (STA) persistence ─────────────────────────
 static void wifiStaLoadConfig() {
   wifiStaEnabled = false;
@@ -1731,6 +2102,7 @@ static void wifiStaLoadConfig() {
   const bool enabled = p.getBool("en", false);
   const String ssid = p.getString("ssid", "");
   const String pass = p.getString("pass", "");
+  wifiNaptEnabled = p.getBool(T2CAN_WIFI_NAPT_KEY, false);
   p.end();
   String ignored;
   if (!ssid.length() || !wifiApConfigValid(ssid, pass, &ignored)) return;
@@ -1744,7 +2116,11 @@ static bool wifiStaPersistConfig(bool enabled, const String &ssid, const String 
   if (!p.begin(T2CAN_WIFI_STA_NS, false)) return false;
   bool ok = true;
   if (!enabled && !ssid.length()) {
+    // Keep the relay preference across "forget the uplink": it is a user
+    // choice about this module, not about the network it was pointed at.
+    const bool napt = p.getBool(T2CAN_WIFI_NAPT_KEY, false);
     ok = p.clear();
+    if (ok && napt) p.putBool(T2CAN_WIFI_NAPT_KEY, true);
   } else {
     if (p.putBool("en", enabled) == 0u) ok = false;
     if (p.putString("ssid", ssid) == 0u) ok = false;
@@ -1752,6 +2128,103 @@ static bool wifiStaPersistConfig(bool enabled, const String &ssid, const String 
   }
   p.end();
   return ok;
+}
+
+// Build the probe order. The remembered channel goes first, then the common
+// 2.4 GHz ones; the AP's own channel is included so a car hotspot sitting on
+// the same channel is found in one slice without retuning at all.
+static void wifiStaProbeBegin() {
+  static const uint8_t kOrder[] = {1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13};
+  wifiStaProbeCount = 0;
+  uint8_t remembered = 0;
+  if (wifiStaKnownChannel(&remembered)) wifiStaLastHitChannel = remembered;
+  auto add = [&](uint8_t ch) {
+    if (ch < 1 || ch > 13) return;
+    for (uint8_t i = 0; i < wifiStaProbeCount; i++) {
+      if (wifiStaProbeChannels[i] == ch) return;
+    }
+    if (wifiStaProbeCount < sizeof(wifiStaProbeChannels)) {
+      wifiStaProbeChannels[wifiStaProbeCount++] = ch;
+    }
+  };
+  if (wifiStaLastHitChannel) add(wifiStaLastHitChannel);
+  if (wifiApChannelUsed) add(wifiApChannelUsed);
+  for (uint8_t ch : kOrder) add(ch);
+  wifiStaProbeIndex = 0;
+  wifiStaProbing = wifiStaProbeCount > 0;
+  wifiStaProbeWaiting = false;
+  wifiStaProbeNextMs = millis();
+  T2CAN_SERIAL_PRINTF("WiFi: probing %s across %u channels\n",
+                      wifiStaActiveSsid.c_str(), (unsigned)wifiStaProbeCount);
+}
+
+// One non-blocking step of the probe. Returns true when a hit was handed to
+// WiFi.begin(). Called from wifiStaService() about once per second plus its
+// own short returns, so the whole sweep stays inside the web task budget.
+static bool wifiStaProbeStep() {
+  if (!wifiStaProbing) return false;
+  const uint32_t now = millis();
+  if (wifiStaProbeWaiting) {
+    const int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return false;
+    wifiStaProbeWaiting = false;
+    if (n > 0) {
+      int best = -1;
+      int bestRssi = -999;
+      for (int i = 0; i < n; i++) {
+        if (WiFi.SSID(i) == wifiStaActiveSsid && WiFi.RSSI(i) > bestRssi) {
+          bestRssi = WiFi.RSSI(i);
+          best = i;
+        }
+      }
+      if (best >= 0) {
+        const int32_t ch = (int32_t)WiFi.channel(best);
+        WiFi.scanDelete();
+        wifiStaProbing = false;
+        if (ch >= 1 && ch <= 13) {
+          wifiStaLastHitChannel = (uint8_t)ch;
+          T2CAN_SERIAL_PRINTF("WiFi: %s found on channel %d (rssi %d)\n",
+                              wifiStaActiveSsid.c_str(), (int)ch, bestRssi);
+          WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str(), ch);
+          wifiStaJoinInFlight = true;
+          wifiStaJoinStartedMs = millis();
+          wifiStaJoinPinned = true;
+          return true;
+        }
+      }
+    }
+    if (n >= 0) WiFi.scanDelete();
+    wifiStaProbeIndex++;
+  }
+  if (wifiStaProbeIndex >= wifiStaProbeCount) {
+    wifiStaProbing = false;
+    // No slice matched: this round counted as a miss. Push the next round out
+    // by the same 10/20/40 s backoff used by the pin path, so a hotspot that
+    // simply is not in range yet is retried, but not twice a second.
+    if (wifiStaFailCount < 3u) wifiStaFailCount++;
+    wifiStaNextAttemptMs =
+        millis() + (10000u << (wifiStaFailCount - 1u));
+    T2CAN_SERIAL_PRINTF("WiFi: %s not found in any channel slice\n",
+                        wifiStaActiveSsid.c_str());
+    return false;
+  }
+  if ((int32_t)(now - wifiStaProbeNextMs) < 0) return false;
+  // 40 ms is well under the 102.4 ms beacon interval, so the AP keeps its
+  // schedule; while a phone is associated the gaps are stretched to ~9
+  // beacons so the duty cycle stays under 5%.
+  const int started = WiFi.scanNetworks(
+      true, true, false, WIFI_STA_PROBE_SLICE_MS,
+      (uint8_t)wifiStaProbeChannels[wifiStaProbeIndex], wifiStaActiveSsid.c_str());
+  const uint32_t gap = wifiApClientCount > 0 ? WIFI_STA_PROBE_GAP_BUSY_MS
+                                             : WIFI_STA_PROBE_GAP_IDLE_MS;
+  wifiStaProbeStepMs = millis();
+  wifiStaProbeNextMs = millis() + gap;
+  if (started == WIFI_SCAN_FAILED) {
+    wifiStaProbeIndex++;
+    return false;
+  }
+  wifiStaProbeWaiting = true;
+  return false;
 }
 
 // Kick off (or restart) the uplink join. Never switches the Wi-Fi mode away
@@ -1763,9 +2236,26 @@ static void wifiStaBegin() {
   // state machine (20/40/80 s backoff); the Arduino auto-reconnect would fire
   // its own reconnects in parallel and drive join attempts twice as often.
   WiFi.setAutoReconnect(false);
-  WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str());
+  // Do not join here. This runs right after the AP was created, and a scan at
+  // that moment can move the radio off the AP channel before the phone has
+  // seen the SSID. wifiStaService() starts the first attempt after a settle
+  // delay, which is what makes the AP visible every time after a power-up.
   wifiStaFailCount = 0;
-  wifiStaRetryAtMs = millis() + 20000u;
+  wifiStaJoinInFlight = false;
+  wifiStaPinnedFails = 0;
+  // A manual "connect now" must not sit in the 30 s settle window, or the
+  // dashboard would show "saved but not connected" right after the user
+  // pressed the button. The short delay only lets the HTTP reply leave first.
+  wifiStaNextAttemptMs = millis() + (wifiStaUserForced ? 1500u
+                                                       : WIFI_STA_FIRST_JOIN_DELAY_MS);
+  wifiStaRetryAtMs = wifiStaNextAttemptMs;
+  T2CAN_SERIAL_PRINTF("WiFi: uplink queued for SSID=%s (first try in %u s)\n",
+                      wifiStaActiveSsid.c_str(),
+                      (unsigned)((wifiStaUserForced ? 1500u
+                                                    : WIFI_STA_FIRST_JOIN_DELAY_MS) / 1000u));
+  // Do not leave auto-reconnect to chance: its own retries ignore the
+  // AP-idle policy and would retune the radio while a phone is connected.
+  WiFi.setAutoReconnect(false);
 }
 
 static void wifiStaApply(bool enabled, const String &ssid, const String &pass) {
@@ -1775,18 +2265,35 @@ static void wifiStaApply(bool enabled, const String &ssid, const String &pass) {
   wifiStaMdnsReady = false;
   MDNS.end();
   if (!enabled) {
+    wifiStaJoinInFlight = false;
+    wifiStaUplinkEverUp = false;
+    wifiStaProbing = false;
+    wifiNaptDisable();
     WiFi.disconnect(false, false);
     T2CAN_SERIAL_PRINTLN("WiFi: STA disabled; dashboard AP only");
     return;
   }
-  WiFi.disconnect(false, false);
-  delay(50);
+  // Reset the join state only; the AP keeps running through this.
+  wifiStaJoinInFlight = false;
+  wifiStaUplinkEverUp = false;
+  wifiStaPinnedFails = 0;
+  wifiStaProbing = false;
+  // The user just pressed "connect": honour it once even if this phone is on
+  // the AP. Every background retry afterwards waits for the AP to be empty.
+  wifiStaUserForced = true;
   wifiStaBegin();
 }
 
-static bool wifiApStartOnce(const String &ssid, const String &password) {
+static bool wifiApStartOnce(const String &ssid, const String &password,
+                            uint8_t channel = 0) {
   for (uint8_t attempt = 0; attempt < 3; attempt++) {
-    if (WiFi.softAP(ssid.c_str(), password.c_str())) {
+    // channel 0 = let the driver pick. A fixed channel keeps the AP on a
+    // predictable frequency so a phone that cached the network finds it again
+    // after the radio has been busy with a scan.
+    const bool ok = channel
+        ? WiFi.softAP(ssid.c_str(), password.c_str(), channel)
+        : WiFi.softAP(ssid.c_str(), password.c_str());
+    if (ok) {
       wifiApActiveSsid = ssid;
       wifiApActivePassword = password;
       return true;
@@ -1809,14 +2316,14 @@ static bool wifiApActivate(const String &requestedSsid, const String &requestedP
   // only recovery path.
   WiFi.mode(WIFI_AP_STA);
   delay(100);
-  if (wifiApStartOnce(requestedSsid, requestedPassword)) return true;
+  if (wifiApStartOnce(requestedSsid, requestedPassword, wifiApChannelUsed)) return true;
   if (!allowFallback) return false;
 
   String fallbackSsid;
   wifiApBuildDefaultSsid(fallbackSsid);
-  const String fallbackPassword = "12345678";
+  const String fallbackPassword = T2CAN_AP_DEFAULT_PASSWORD;
   T2CAN_SERIAL_PRINTLN("WiFi: custom AP failed; restoring fail-safe default AP");
-  if (!wifiApStartOnce(fallbackSsid, fallbackPassword)) return false;
+  if (!wifiApStartOnce(fallbackSsid, fallbackPassword, wifiApChannelUsed)) return false;
   wifiApPersistConfig(fallbackSsid, fallbackPassword);
   return true;
 }
@@ -1834,7 +2341,7 @@ static String wifiApStatusJson() {
   JsonWriterArduino jw(j);
   jw.boolean("ok", true);
   jw.string("ssid", wifiApJsonEscape(ssid));
-  jw.boolean("passwordIsDefault", password == "12345678");
+  jw.boolean("passwordIsDefault", password == T2CAN_AP_DEFAULT_PASSWORD);
   jw.string("ip", WiFi.softAPIP().toString());
   // STA (uplink) block. "mode" tells the UI which address to show:
   //   STA          - joined an external AP; no own AP running
@@ -1851,10 +2358,28 @@ static String wifiApStatusJson() {
   jw.string("url", WiFi.status() == WL_CONNECTED
                         ? String("http://") + T2CAN_MDNS_HOST + ".local/"
                         : String(""));
+  // Duplicated inside `sta` because the dashboard renders that sub-object
+  // directly; the top-level copy stays for diagnostics and API consumers.
+  jw.boolean("waitForApIdle", wifiApClientCount > 0 && !wifiStaJoinInFlight);
+  jw.u32("apClients", (uint32_t)wifiApClientCount);
   jw.endObject();
   jw.string("mode", wifiStaModeName());
   jw.string("apIp", WiFi.softAPIP().toString());
   jw.boolean("apActive", wifiApActiveSsid.length() > 0);
+  // Diagnostics for the AP-first policy. `apClients` is what gates background
+  // joins; `staState` separates "waiting for an empty AP" from "trying".
+  jw.u32("apClients", (uint32_t)wifiApClientCount);
+  jw.u32("apChannel", (uint32_t)wifiApChannelUsed);
+  jw.boolean("staJoinInFlight", wifiStaJoinInFlight);
+  jw.boolean("staWaitForApIdle", wifiApClientCount > 0 && !wifiStaJoinInFlight);
+  // Relay state. `napt` is the user toggle; `relay` is whether forwarding is
+  // actually live right now (toggle on AND an uplink is joined).
+  jw.boolean("napt", wifiNaptEnabled);
+  jw.boolean("relay", wifiNaptActive);
+  jw.boolean("relayDnsOk", wifiNaptDnsOk);
+  jw.boolean("probing", wifiStaProbing);
+  jw.u32("naptTries", wifiNaptTries);
+  jw.string("naptError", wifiNaptError);
   jw.finish();
   return j;
 }
@@ -2016,6 +2541,34 @@ static void httpWifiStaApply() {
 
 // POST /api/wifi/sta/clear — forget the uplink and go back to AP-only.
 // The stored AP credentials are untouched, so recovery never depends on DHCP.
+// POST /api/wifi/sta/napt?on=0|1 — relay toggle. Off restores plain AP+STA
+// (phone must be on the same hotspot as the module); on lets the phone stay on
+// the module AP and still browse.
+static void httpWifiNaptApply() {
+  const bool on = !(server.hasArg("on") &&
+                    (server.arg("on") == "0" || server.arg("on") == "false"));
+  Preferences p;
+  bool ok = false;
+  if (p.begin(T2CAN_WIFI_STA_NS, false)) {
+    ok = p.putBool(T2CAN_WIFI_NAPT_KEY, on) == 1u;
+    p.end();
+  }
+  if (!ok) {
+    server.send(500, "application/json", "{\"ok\":false,\"error\":\"NVS write failed\"}");
+    return;
+  }
+  wifiNaptEnabled = on;
+  if (!on) wifiNaptDisable();
+  String j;
+  j.reserve(96);
+  JsonWriterArduino jw(j);
+  jw.boolean("ok", true);
+  jw.boolean("napt", on);
+  jw.finish();
+  server.send(200, "application/json", j);
+  T2CAN_SERIAL_PRINTF("WiFi: NAPT requested %s\n", on ? "on" : "off");
+}
+
 static void httpWifiStaClear() {
   const bool ok = wifiStaPersistConfig(false, "", "");
   if (!ok) {
@@ -6218,14 +6771,31 @@ static void httpResetRuntimeStats() {
 
 static void webTask(void *arg) {
   T2CAN_SERIAL_PRINTLN("WiFi: Starting AP...");
-  WiFi.disconnect(true);
-  delay(100);
+  // AP-first: never wipe the radio before bringing the dashboard AP up. The
+  // uplink is optional and is queued only after the AP answers, so a missing
+  // car hotspot cannot delay or hide the dashboard after a power-up.
+  WiFi.persistent(false);
+  WiFi.setAutoReconnect(false);
   WiFi.mode(WIFI_AP_STA);
   delay(100);
   String ssid, password;
   wifiApLoadConfig(ssid, password);
+  // Start the AP on the channel the uplink used last time, so both the radio
+  // and the phone's cached channel match from the first beacon.
+  wifiApLoadChannel();
+  uint8_t apAttempts = 0;
   while (!wifiApActivate(ssid, password, true)) {
     T2CAN_SERIAL_PRINTLN("WiFi: Failed to start AP, retrying...");
+    // Re-creating the AP on a radio that failed to start is not always enough.
+    // Cycle the driver once in a while, but never reboot: a unit that cannot
+    // raise its AP must not turn into a reboot loop with no way in.
+    if (++apAttempts % 5u == 0u) {
+      T2CAN_SERIAL_PRINTLN("WiFi: cycling radio after repeated AP start failures");
+      WiFi.mode(WIFI_OFF);
+      vTaskDelay(pdMS_TO_TICKS(500));
+      WiFi.mode(WIFI_AP_STA);
+      vTaskDelay(pdMS_TO_TICKS(500));
+    }
     vTaskDelay(pdMS_TO_TICKS(3000));
   }
 #if T2CAN_SERIAL_DIAGNOSTICS
@@ -6259,6 +6829,7 @@ static void webTask(void *arg) {
   server.on("/api/wifi/apply", HTTP_POST, httpWifiApply);
   server.on("/api/wifi/sta/apply", HTTP_POST, httpWifiStaApply);
   server.on("/api/wifi/sta/clear", HTTP_POST, httpWifiStaClear);
+  server.on("/api/wifi/sta/napt", HTTP_POST, httpWifiNaptApply);
   server.on("/api/fwupdate/status", HTTP_GET, httpFwUpdateStatus);
   server.on("/api/fwupdate/check", HTTP_POST, httpFwUpdateCheck);
   server.on("/api/fwupdate/auto", HTTP_POST, httpFwUpdateAuto);
