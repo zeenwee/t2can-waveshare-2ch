@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────
 // Captive portal for the dashboard AP
 //
-// Without this, joining WIFI-5G leaves the phone on a network with no
+// Without this, joining the T2CAN hotspot leaves the phone on a network with no
 // internet and no prompt: iOS/Android show a "no internet" warning, often drop
 // the network again, and the user has to type 192.168.4.1 by hand.
 //
