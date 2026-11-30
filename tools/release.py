@@ -44,7 +44,13 @@ FQBN = (
     "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,"
     "USBMode=hwcdc,CDCOnBoot=cdc,PSRAM=opi,LoopCore=1,EventsCore=1"
 )
-EXTRA_FLAGS = "-DBOARD_WAVESHARE_S3_CAN_2CH"
+# HTTP_MAX_SEND_WAIT bounds how long one stuck dashboard send can hold the web
+# task (default 5 s, which a phone that left the hotspot can burn through on
+# every pass). CLOSE/DATA stays generous enough for a slow but working phone.
+EXTRA_FLAGS = (
+    "-DBOARD_WAVESHARE_S3_CAN_2CH "
+    "-DHTTP_MAX_SEND_WAIT=1500 -DHTTP_MAX_CLOSE_WAIT=1500 -DHTTP_MAX_DATA_WAIT=4000"
+)
 APP_OFFSET = "0x10000"
 
 

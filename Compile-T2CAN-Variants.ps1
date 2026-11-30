@@ -50,7 +50,7 @@ $options = 'FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBo
 # PSRAM). PSRAM=opi must be explicit or the board menu default (quad) breaks.
 # This build is Waveshare-only; there is no T-2CAN target in this repository.
 $options += ',PSRAM=opi'
-$extraFlags = '-DBOARD_WAVESHARE_S3_CAN_2CH'
+$extraFlags = '-DBOARD_WAVESHARE_S3_CAN_2CH -DHTTP_MAX_SEND_WAIT=1500 -DHTTP_MAX_CLOSE_WAIT=1500 -DHTTP_MAX_DATA_WAIT=4000'
 $boardSuffix = '.ws2ch'
 $fqbn = "esp32:esp32:esp32s3:$options"
 $runRoot = Join-Path $output ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-ws2ch-' + [guid]::NewGuid().ToString('N').Substring(0,8))

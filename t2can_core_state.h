@@ -132,6 +132,22 @@ static volatile uint32_t webLoopMaxGapMs = 0;
 static volatile uint32_t webLoopSlowCount = 0;
 static volatile uint32_t webLoopLastGapMs = 0;
 static constexpr uint32_t WEB_LOOP_SLOW_MS = 250;
+// Which part of a web pass was slowest. "How long was the stall" is only half
+// the answer; a report is actionable only when it says whether the time went
+// into handleClient(), the captive portal, the uplink service, or the idle gap.
+// Recorded on the longest pass since boot so one slow event keeps its cause.
+enum WebPassStage : uint8_t {
+  WEB_STAGE_HTTP = 0,      // server.handleClient(): parse + page send
+  WEB_STAGE_PORTAL,        // captivePortalService()
+  WEB_STAGE_UPLINK,        // wifiStaService() + update housekeeping
+  WEB_STAGE_IDLE,          // scheduler gap between passes
+  WEB_STAGE_COUNT
+};
+static volatile uint8_t  webLoopMaxGapStage = WEB_STAGE_IDLE;
+static volatile uint32_t webLoopMaxGapUs = 0;
+static constexpr uint32_t WEB_STAGE_SLOW_US = 250000u;
+static volatile uint32_t webLoopStageMaxUs[WEB_STAGE_COUNT] = {0, 0, 0, 0};
+static volatile uint32_t webLoopSlowStageCount[WEB_STAGE_COUNT] = {0, 0, 0, 0};
 static volatile uint32_t runtimeStatsResetCount = 0;
 static volatile uint32_t runtimeStatsLastResetMs = 0;
 RTC_DATA_ATTR uint32_t rtcBootCount = 0;

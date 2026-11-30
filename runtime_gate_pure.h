@@ -41,7 +41,9 @@ enum NagSkipReasonPure : uint8_t {
   NAG_SKIP_AP_INACTIVE = 7,
   NAG_SKIP_DECISION = 8,
   NAG_SKIP_STOPPED = 9,
-  NAG_SKIP_SPEED_STALE = 10
+  NAG_SKIP_SPEED_STALE = 10,
+  NAG_SKIP_AP_ABORTING = 11,
+  NAG_SKIP_DRIVER_TORQUE = 12
 };
 
 static inline NagSkipReasonPure nagEligibilityReasonPure(
@@ -55,6 +57,27 @@ static inline NagSkipReasonPure nagEligibilityReasonPure(
   if (!ignoreApState && !apStateValid) return NAG_SKIP_AP_INVALID;
   if (!ignoreApState && !apActive) return NAG_SKIP_AP_INACTIVE;
   return NAG_SKIP_NONE;
+}
+
+// Das_autopilotState reaches 8 (ABORTING) or 9 (ABORTED) only after a real DAS
+// status was parsed, so an unseen default never trips this. A nag cannot rescue
+// an engagement that is ending; it only hides the handoff from the driver, so a
+// spoofed hands-on stops the moment the car starts aborting.
+static inline bool nagApAbortingPure(bool apStateValid, uint8_t apState4) {
+  return apStateValid && (apState4 == 8u || apState4 == 9u);
+}
+
+// EPAS3P torsion raw is 0.01 Nm, and our own nag demand only exists while the
+// car reports near-zero torque, so 250 raw (2.5 Nm) is above anything the nag
+// itself produces. Overwriting a real counter-steer with a fake light touch
+// fights the driver during a handoff.
+static constexpr int16_t NAG_DRIVER_TORQUE_CENTI_NM = 250;
+
+static inline bool nagDriverTorqueOverridePure(bool torqueValid,
+                                               int16_t torqueCentiNm) {
+  if (!torqueValid) return false;
+  const int16_t a = torqueCentiNm < 0 ? (int16_t)(-torqueCentiNm) : torqueCentiNm;
+  return a >= NAG_DRIVER_TORQUE_CENTI_NM;
 }
 
 // Mode H uses exact recent-TX payload matching because WAIT/REFRACTORY can

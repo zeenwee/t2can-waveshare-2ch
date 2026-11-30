@@ -138,14 +138,14 @@ static String nagStatsToJson() {
   dasLast = lastDASStatusMillis;
   portEXIT_CRITICAL(&stateMux);
 
-  uint32_t txOk, txFail, skDisabled, skBoot, skWarmup, skSelf, skHo, skInvalid, skInactive, skDecision, skStopped, skSpeedStale, stopCarrierTxOk;
+  uint32_t txOk, txFail, skDisabled, skBoot, skWarmup, skSelf, skHo, skInvalid, skInactive, skDecision, skStopped, skSpeedStale, skApAborting, skDriverTorque, stopCarrierTxOk;
   uint32_t bMutex, bMcp, bEpoch, bFresh, bInvalid, sendErr, lastTx, maxGap, sessStart, sessTx;
   uint8_t lastSkip, lastBlock;
   uint32_t lastSkipMs, lastBlockMs;
   portENTER_CRITICAL(&nagDiagMux);
   txOk=nagTxOk; txFail=nagTxFail;
   skDisabled=nagSkipDisabled; skBoot=nagSkipBootDelay; skWarmup=nagSkipWarmup; skSelf=nagSkipSelfFrame;
-  skHo=nagSkipHandsOn; skInvalid=nagSkipApInvalid; skInactive=nagSkipApInactive; skDecision=nagSkipDecision; skStopped=nagSkipStopped; skSpeedStale=nagSkipSpeedStale; stopCarrierTxOk=nagStopCarrierTxOk;
+  skHo=nagSkipHandsOn; skInvalid=nagSkipApInvalid; skInactive=nagSkipApInactive; skDecision=nagSkipDecision; skStopped=nagSkipStopped; skSpeedStale=nagSkipSpeedStale; skApAborting=nagSkipApAborting; skDriverTorque=nagSkipDriverTorque; stopCarrierTxOk=nagStopCarrierTxOk;
   bMutex=nagBlockMutex; bMcp=nagBlockMcpNotReady; bEpoch=nagBlockEpoch; bFresh=nagBlockFreshMask;
   bInvalid=nagBlockInvalidMsg; sendErr=nagSendError;
   lastTx=nagLastTxOkMs; maxGap=nagMaxTxGapMs; sessStart=nagSessionStartMs; sessTx=nagSessionTxOk;
@@ -323,6 +323,8 @@ static String nagStatsToJson() {
   jw.u32("skipDecision", skDecision);
   jw.u32("skipStopped", skStopped);
   jw.u32("skipSpeedStale", skSpeedStale);
+  jw.u32("skipApAborting", skApAborting);
+  jw.u32("skipDriverTorque", skDriverTorque);
   jw.u32("blockMutex", bMutex);
   jw.u32("blockMcpNotReady", bMcp);
   jw.u32("blockEpoch", bEpoch);
@@ -1177,6 +1179,16 @@ static String systemStatsToJson() {
   jw.u32("webLoopMaxGapMs", (uint32_t)webLoopMaxGapMs);
   jw.u32("webLoopSlowCount", (uint32_t)webLoopSlowCount);
   jw.u32("webLoopSlowThresholdMs", (uint32_t)WEB_LOOP_SLOW_MS);
+  jw.u32("webLoopMaxGapStage", (uint32_t)webLoopMaxGapStage);
+  jw.u32("webLoopMaxGapStageMs", (uint32_t)(webLoopMaxGapUs / 1000u));
+  jw.u32("webStageHttpMaxMs", (uint32_t)(webLoopStageMaxUs[WEB_STAGE_HTTP] / 1000u));
+  jw.u32("webStagePortalMaxMs", (uint32_t)(webLoopStageMaxUs[WEB_STAGE_PORTAL] / 1000u));
+  jw.u32("webStageUplinkMaxMs", (uint32_t)(webLoopStageMaxUs[WEB_STAGE_UPLINK] / 1000u));
+  jw.u32("webStageIdleMaxMs", (uint32_t)(webLoopStageMaxUs[WEB_STAGE_IDLE] / 1000u));
+  jw.u32("webStageHttpSlow", (uint32_t)webLoopSlowStageCount[WEB_STAGE_HTTP]);
+  jw.u32("webStagePortalSlow", (uint32_t)webLoopSlowStageCount[WEB_STAGE_PORTAL]);
+  jw.u32("webStageUplinkSlow", (uint32_t)webLoopSlowStageCount[WEB_STAGE_UPLINK]);
+  jw.u32("webStageIdleSlow", (uint32_t)webLoopSlowStageCount[WEB_STAGE_IDLE]);
   jw.boolean("s3xyDiagnosticsEnabled", S3XY_DIAGNOSTICS_ENABLED);
   jw.u32("s3xyLogCapacity", (uint32_t)(S3XY_DIAGNOSTICS_ENABLED ? (unsigned)S3XY_LOG_MAX : 0U));
   jw.u32("uptimeS", (uint32_t)((millis() - bootTime) / 1000));
@@ -4722,7 +4734,7 @@ static void httpNagReset() {
   nagRxFrames = nagEchoCount = mcpTxOk = mcpTxFail = 0;
   portENTER_CRITICAL(&nagDiagMux);
   nagTxOk=nagTxFail=0; nagSkipDisabled=nagSkipBootDelay=nagSkipWarmup=nagSkipSelfFrame=0;
-  nagSkipHandsOn=nagSkipApInvalid=nagSkipApInactive=nagSkipDecision=nagSkipStopped=nagSkipSpeedStale=nagStopCarrierTxOk=0;
+  nagSkipHandsOn=nagSkipApInvalid=nagSkipApInactive=nagSkipDecision=nagSkipStopped=nagSkipSpeedStale=0; nagSkipApAborting=nagSkipDriverTorque=nagStopCarrierTxOk=0;
   nagBlockMutex=nagBlockMcpNotReady=nagBlockEpoch=nagBlockFreshMask=nagBlockInvalidMsg=nagSendError=0;
   nagLastTxOkMs=nagMaxTxGapMs=nagSessionTxOk=0; nagSessionStartMs=0;
   nagLastSkipReason=NAG_SKIP_NONE; nagLastSkipMs=0; nagLastTxBlockReason=MCP_TX_OK; nagLastTxBlockMs=0;
@@ -6618,7 +6630,7 @@ static bool resetRuntimeStats() {
   nagEchoLatUs = 0;
   portENTER_CRITICAL(&nagDiagMux);
   nagTxOk=nagTxFail=0; nagSkipDisabled=nagSkipBootDelay=nagSkipWarmup=nagSkipSelfFrame=0;
-  nagSkipHandsOn=nagSkipApInvalid=nagSkipApInactive=nagSkipDecision=nagSkipStopped=nagSkipSpeedStale=nagStopCarrierTxOk=0;
+  nagSkipHandsOn=nagSkipApInvalid=nagSkipApInactive=nagSkipDecision=nagSkipStopped=nagSkipSpeedStale=0; nagSkipApAborting=nagSkipDriverTorque=nagStopCarrierTxOk=0;
   nagBlockMutex=nagBlockMcpNotReady=nagBlockEpoch=nagBlockFreshMask=nagBlockInvalidMsg=nagSendError=0;
   nagLastTxOkMs=nagMaxTxGapMs=nagSessionTxOk=0; nagSessionStartMs=0;
   nagLastSkipReason=NAG_SKIP_NONE; nagLastSkipMs=0; nagLastTxBlockReason=MCP_TX_OK; nagLastTxBlockMs=0;
@@ -6963,13 +6975,30 @@ static void webTask(void *arg) {
     server.on("/api/s3xy/clear", HTTP_POST, httpS3xyClear);
     server.on("/api/s3xy/log.csv", HTTP_GET, httpS3xyLogCsv);
   }
+  // A phone that leaves the hotspot without closing its socket used to hold a
+  // send for the server's default 5 s ACK window, freezing the dashboard for
+  // every other client. The WebServer waits are compile-time macros, so the
+  // release build shortens them via -D (see Compile-T2CAN-Variants.ps1 and
+  // tools/release.py). CAN runs on its own task and core, so this only bounds
+  // dashboard latency, never frame timing.
   server.begin();
 
   uint32_t lastStaServiceMs = 0;
   uint32_t webLastPassMs = (uint32_t)millis();
+  uint32_t webPassStartUs = (uint32_t)micros();
   for (;;) {
+    uint32_t webStageUs[WEB_STAGE_COUNT] = {0, 0, 0, 0};
+    webPassStartUs = (uint32_t)micros();
+    uint32_t webStageMark = webPassStartUs;
+    const auto webStageClose = [&](uint8_t stage) {
+      const uint32_t nowUs = (uint32_t)micros();
+      webStageUs[stage] += nowUs - webStageMark;
+      webStageMark = nowUs;
+    };
     server.handleClient();
+    webStageClose(WEB_STAGE_HTTP);
     captivePortalService();
+    webStageClose(WEB_STAGE_PORTAL);
     // One cheap check per pass; the actual join work is throttled internally.
     if ((uint32_t)(millis() - lastStaServiceMs) >= 1000u) {
       lastStaServiceMs = millis();
@@ -6998,6 +7027,7 @@ static void webTask(void *arg) {
       // with no phone connected. tlsNrPersistFrame() is a no-op once written.
       if (tlsNrFrameValid && !tlsNrPersisted) tlsNrPersistFrame();
     }
+    webStageClose(WEB_STAGE_UPLINK);
     // Loop health: a pass that took longer than WEB_LOOP_SLOW_MS means
     // handleClient() blocked (a client that stopped reading mid-page, or a
     // long CSV export). CAN is on its own task and is not affected; this is
@@ -7009,6 +7039,26 @@ static void webTask(void *arg) {
     webLoopLastGapMs = webPassGap;
     if (webPassGap > webLoopMaxGapMs) webLoopMaxGapMs = webPassGap;
     if (webPassGap >= WEB_LOOP_SLOW_MS) webLoopSlowCount++;
+    // Attribute this pass to its slowest stage. webStageUs[IDLE] stays zero
+    // here; the scheduler gap is folded in below so a pass delayed by another
+    // task is not blamed on the HTTP handler.
+    uint8_t slowestStage = WEB_STAGE_HTTP;
+    for (uint8_t s = 1; s < WEB_STAGE_COUNT - 1u; s++) {
+      if (webStageUs[s] > webStageUs[slowestStage]) slowestStage = s;
+    }
+    const uint32_t busyUs = webStageUs[WEB_STAGE_HTTP] + webStageUs[WEB_STAGE_PORTAL] +
+                            webStageUs[WEB_STAGE_UPLINK] + webStageUs[WEB_STAGE_IDLE];
+    const uint32_t passUs = (uint32_t)((uint32_t)micros() - webPassStartUs);
+    if (passUs > busyUs) webStageUs[WEB_STAGE_IDLE] = passUs - busyUs;
+    if (passUs > webLoopMaxGapUs) {
+      webLoopMaxGapUs = passUs;
+      webLoopMaxGapStage = webStageUs[WEB_STAGE_IDLE] > webStageUs[slowestStage]
+          ? WEB_STAGE_IDLE : slowestStage;
+    }
+    for (uint8_t s = 0; s < WEB_STAGE_COUNT; s++) {
+      if (webStageUs[s] > webLoopStageMaxUs[s]) webLoopStageMaxUs[s] = webStageUs[s];
+      if (webStageUs[s] >= WEB_STAGE_SLOW_US) webLoopSlowStageCount[s]++;
+    }
     webBeat++;
     vTaskDelay(1);
   }

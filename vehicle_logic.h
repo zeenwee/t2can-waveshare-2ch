@@ -3121,6 +3121,16 @@ static void nagApGateSnapshot(bool &validOut, bool &activeOut) {
     portEXIT_CRITICAL(&stateMux);
 }
 
+// Locked one-shot read of the latched DAS state plus the AP-active latch. Used by
+// the NAG safety gates, which must not re-enter stateMux twice per frame.
+static void nagApStateSnapshot(bool &validOut, uint8_t &state4Out, bool &activeOut) {
+    portENTER_CRITICAL(&stateMux);
+    validOut = dasAutopilotStateValid;
+    state4Out = dasAutopilotState4;
+    activeOut = gateAPActive;
+    portEXIT_CRITICAL(&stateMux);
+}
+
 // NAG transport gate: inject only while the active topology has a valid
 // latched DAS state saying AP is active. YL sources that state from Party CAN;
 // Standard Party+Chassis sources it from Chassis CAN B. No AP age timeout is used.

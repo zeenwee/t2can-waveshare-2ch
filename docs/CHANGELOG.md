@@ -1,5 +1,74 @@
 # 变更记录
 
+## v3.30.3-ws2ch.7
+
+这一版主要做两件事：把 NAG 的安全门补全（避免"帮倒忙"），以及让网页任务和
+总线状态更好排查。CAN 时序、任务优先级、TWAI/XL2515 参数、0x331 注入策略
+一个没动。
+
+### 1. NAG 新增两道安全门（参考上游 flipper-tesla-fsd v2.17-beta.7 思路）
+
+原来的 NAG 只看"AP 是否激活"。有两种情况它不该插手：
+
+- **AP 正在退出**：车已经决定放开转向（DAS state 8/9），此时补手扶提示只会
+  和退出过程抢控制权。
+- **驾驶员正在用力**：当 0x370 里的真实扭矩超过 2.5 Nm，说明人已经在接管，
+  此时覆盖扭矩等于和人抢方向。
+
+做法：
+
+- 新增 `nagApAbortingPure()`：DAS state 8/9 直接判定 AP 正在退出，跳过注入。
+- 新增 `nagDriverTorqueOverridePure()`：真实扭矩 ≥ 2.5 Nm 锁定跳过，
+  回落到 0.8 Nm 以内才解锁（带回滞，避免临界值反复抖动）。
+- 真实扭矩只在"AP 有效且激活"时才记为可信；AP 关闭时 0x370 的扭矩字段
+  接近零，不能拿它当驾驶员输入。
+- `ignoreApState`（纯扭矩台架模式）下这两道门自动关闭，保持台架行为不变。
+- 两个计数器 `skipApAborting` / `skipDriverTorque` 加进 `/api/nag/stats`，
+  面板的跳过统计里能看到是谁挡下的。
+- 状态机只做了编译 + host 逻辑校验级别验证，**没有真车验证**；
+  阈值 2.5 / 0.8 Nm 是按常见驾驶员接管力度取的保守值，实车若觉得太敏感，
+  改 `NAG_DRIVER_TORQUE_CENTI_NM` 一个常量即可。
+
+### 2. CAN A 状态统一显示 `RUNNING`
+
+- `canAState` 来自 MCP2515 的 EFLG（0=正常、1=警告、2=BUS-OFF），
+  以前 0 显示成 `READY`，看起来像"待机没跑"，和 CAN B 的 `RUNNING` 不一致。
+- 统一改为 `RUNNING / WARN / BUS OFF / ERROR`，警告态单独用黄色，
+  不再把警告当绿色。
+- 网页首帧兜底（`mcpReady` 那一路）也改成 `RUNNING`。
+
+### 3. 网页任务分阶段计时
+
+- `webTask()` 现在分别统计 HTTP 处理、captive portal、上行 Wi-Fi 服务、
+  调度空档四段耗时，`/api/system/stats` 输出 `webLoopMaxGapStage`、
+  `webStage*MaxMs`、`webStage*Slow`。
+- 目的：下次再有人报"面板卡一下"，能直接看出是 HTTP 发送、portal、
+  Wi-Fi 扫描还是别的任务抢占，而不是靠猜。
+
+### 4. HTTP 超时收紧
+
+- 编译期把 `HTTP_MAX_SEND_WAIT` / `HTTP_MAX_CLOSE_WAIT` 收到 1.5 s，
+  `HTTP_MAX_DATA_WAIT` 4 s。原来手机离开热点但没关连接，一次发送能卡 5 s。
+- 只影响网页任务，CAN 在独立任务独立核心上，帧时序不受影响。
+
+### 5. 接线文档补 SOP10/SOP11
+
+- 2025-12 起部分产线把第三路 CAN 从 X179 13/14 挪到 4/5（改走 Body），
+  Chassis 改到 X177 13/14。新旧车 30 秒判别法写进 `docs/WIRING_X179.md`。
+
+### 6. 评估后**没有做**的
+
+- **RX ID 白名单**：TWAI 只有一组 32 位验收码/掩码（双滤波模式也只有两段），
+  XL2515 有 6 个滤波槽；硬要做多 ID 集合既不安全也没收益，放弃。
+- **PSRAM 最大块分配**：只有将来加黑盒/抓包环形缓冲才需要，先记为后续项。
+- **网页放第二核心**：本固件已经是 `web` 在 core 0、`canA/canB` 在 core 1，
+  无需改动。
+
+### 仍未验证
+
+- 没有真车验证。NAG 两道安全门只有状态机单测 + 编译通过；需要在车上确认
+  "AP 退出瞬间不再补提示"和"驾驶员接管时不再顶扭矩"。
+
 ## v3.30.3-ws2ch.6
 
 修复 issue #1：TSL9 模式下 NAG 的音量 / 速度只增不减。只动滚轮 NAG 的状态机，

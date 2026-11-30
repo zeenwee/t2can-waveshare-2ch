@@ -924,6 +924,14 @@ static volatile uint32_t nagEchoCount   = 0;
 static volatile uint32_t nagEchoLatUs   = 0;
 static volatile uint8_t  nagRealHo = 0;
 static volatile int16_t  nagRealTorqueCenti = 0;
+// Torsion valid is sticky: only an active-AP 0x370 frame refreshes it, and
+// dropping out of AP clears it, so a stale demand cannot arm the driver gate.
+static volatile bool     nagRealTorqueValid = false;
+// Latching "driver has the wheel" with a release hysteresis. A real counter-
+// steer trips it at 2.5 Nm; the nag must not resume until the wheel is clearly
+// relaxed (0.8 Nm), otherwise each skipped frame would retry immediately.
+static constexpr int16_t NAG_DRIVER_TORQUE_RELEASE_CENTI_NM = 80;
+static volatile bool     nagDriverTorqueLatched = false;
 static volatile uint8_t  nagLastInjectedHo = 0;
 static volatile int16_t  nagLastInjectedCenti = 0;
 #if T2CAN_SERIAL_DIAGNOSTICS
@@ -945,6 +953,8 @@ static volatile uint32_t nagSkipApInactive = 0;
 static volatile uint32_t nagSkipDecision = 0;
 static volatile uint32_t nagSkipStopped = 0;
 static volatile uint32_t nagSkipSpeedStale = 0;
+static volatile uint32_t nagSkipApAborting = 0;
+static volatile uint32_t nagSkipDriverTorque = 0;
 static volatile uint32_t nagStopCarrierTxOk = 0;
 static volatile uint32_t nagBlockMutex = 0;
 static volatile uint32_t nagBlockMcpNotReady = 0;
@@ -1010,6 +1020,8 @@ static inline const char* nagSkipReasonName(uint8_t reason) {
     case NAG_SKIP_DECISION: return "MODE_DECISION";
     case NAG_SKIP_STOPPED: return "STOPPED_0_KPH";
     case NAG_SKIP_SPEED_STALE: return "SPEED_STALE";
+    case NAG_SKIP_AP_ABORTING: return "AP_ABORTING";
+    case NAG_SKIP_DRIVER_TORQUE: return "DRIVER_TORQUE";
     default: return "NONE";
   }
 }
@@ -1040,13 +1052,16 @@ static void nagDiagRecordSkip(NagSkipReasonPure reason, uint32_t now) {
     case NAG_SKIP_DECISION: nagSkipDecision++; break;
     case NAG_SKIP_STOPPED: nagSkipStopped++; break;
     case NAG_SKIP_SPEED_STALE: nagSkipSpeedStale++; break;
+    case NAG_SKIP_AP_ABORTING: nagSkipApAborting++; break;
+    case NAG_SKIP_DRIVER_TORQUE: nagSkipDriverTorque++; break;
     default: break;
   }
   // Routine self-echo and startup/disabled skips would otherwise mask the last
   // driving-relevant interruption. Preserve them in counters, not Last Skip.
   if (reason == NAG_SKIP_HANDS_ON || reason == NAG_SKIP_AP_INVALID ||
       reason == NAG_SKIP_AP_INACTIVE || reason == NAG_SKIP_DECISION ||
-      reason == NAG_SKIP_STOPPED || reason == NAG_SKIP_SPEED_STALE) {
+      reason == NAG_SKIP_STOPPED || reason == NAG_SKIP_SPEED_STALE ||
+      reason == NAG_SKIP_AP_ABORTING || reason == NAG_SKIP_DRIVER_TORQUE) {
     nagLastSkipReason = (uint8_t)reason;
     nagLastSkipMs = now;
   }
@@ -1620,6 +1635,7 @@ static void handle921(const uint8_t *data, uint8_t dlc);
 static void handle1016(const uint8_t *data, uint8_t dlc);
 static bool nagApInjectionGateOpen();
 static void nagApGateSnapshot(bool &validOut, bool &activeOut);
+static void nagApStateSnapshot(bool &validOut, uint8_t &state4Out, bool &activeOut);
 // Explicit prototypes required here because NAG TX is defined before later modular definitions.
 
 static void nagTsl9RecordTx(bool ok, uint32_t nowMs, uint8_t injectedHo,
@@ -1851,6 +1867,14 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
   uint16_t tRaw = ((rxf.data[2] & 0x0F) << 8) | rxf.data[3];
   nagRealHo = ho;
   nagRealTorqueCenti = (int16_t)tRaw - 2050;
+  // Only an active-AP frame carries a meaningful torsion value: the car parks
+  // the field near zero when AP is off. Stamping validity here keeps a stale
+  // pre-AP value from latching the driver gate.
+  {
+    bool apValidNow, apActiveNow;
+    nagApGateSnapshot(apValidNow, apActiveNow);
+    nagRealTorqueValid = apValidNow && apActiveNow;
+  }
   const bool exactEchoMode = modeNow == MODE_H;
 
   // Invalidate exact-echo state on every mode transition. Entering Mode H
@@ -1910,6 +1934,38 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
       nagHumanRuntimeReset(false);
     nagDiagRecordSkip(eligibility, nowMs);
     return;
+  }
+
+  // Safety gates, checked before any torque is composed. Both exist because a
+  // spoofed hands-on cannot help an engagement the car is already ending, and
+  // because overwriting real driver torque fights the handoff instead of
+  // helping it.
+  {
+    bool apStateValid, apStateActive;
+    uint8_t apStateNow;
+    nagApStateSnapshot(apStateValid, apStateNow, apStateActive);
+    apStateActive = apStateValid && apStateActive;
+    if (!ignoreApState && nagApAbortingPure(apStateValid, apStateNow)) {
+      if (modeNow == MODE_H) nagHumanRuntimeReset(false);
+      nagDiagRecordSkip(NAG_SKIP_AP_ABORTING, nowMs);
+      return;
+    }
+    const int16_t driverTorque = nagRealTorqueCenti;
+    if (nagDriverTorqueLatched) {
+      if (!nagRealTorqueValid || !apStateActive ||
+          driverTorque <= NAG_DRIVER_TORQUE_RELEASE_CENTI_NM &&
+              driverTorque >= -NAG_DRIVER_TORQUE_RELEASE_CENTI_NM) {
+        nagDriverTorqueLatched = false;
+      }
+    } else if (nagDriverTorqueOverridePure(nagRealTorqueValid, driverTorque)) {
+      nagDriverTorqueLatched = true;
+    }
+    if (ignoreApState) nagDriverTorqueLatched = false;  // torque-only bench mode
+    if (!ignoreApState && nagDriverTorqueLatched) {
+      if (modeNow == MODE_H) nagHumanRuntimeReset(false);
+      nagDiagRecordSkip(NAG_SKIP_DRIVER_TORQUE, nowMs);
+      return;
+    }
   }
 
   bool pauseAtZero = false;

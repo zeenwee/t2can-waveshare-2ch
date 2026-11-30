@@ -70,7 +70,10 @@
 3. **外部 Wi-Fi（STA）**：模块可加入家里路由 / 车机热点 / 手机热点，热点本身永远保留。
 4. **OTA 回滚**（`ota_rollback.h`）：新镜像必须活过 30 秒且启动走完 CAN + Web 才确认。
 5. **热点自动弹出**（`captive_portal.h`）：连上模块热点后自动打开面板。
-6. **web 任务卡顿可观测**：`/api/system` 增加 `webLoopMaxGapMs` 等字段，只测量不改时序。
+6. **web 任务卡顿可观测**：`/api/system` 增加 `webLoopMaxGapMs` 与分阶段耗时
+   （`webStage*MaxMs`），能看出是 HTTP 发送、portal、Wi-Fi 还是调度空档。
+7. **NAG 两道安全门**：AP 正在退出（DAS 8/9）或驾驶员真实扭矩 ≥ 2.5 Nm 时
+   不注入，避免和车/人抢控制权；两个计数器在面板跳过统计里可见。
 
 细节见 [CHANGELOG](docs/CHANGELOG.md)。
 
@@ -104,7 +107,7 @@
 ### 4. 或线刷整片（网页刷写失败时）
 
 ```bash
-esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.6-zh.factory.bin
+esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.7-zh.factory.bin
 ```
 
 `<COM>` 换成设备管理器里的串口，macOS/Linux 用 `/dev/cu.*` 或 `/dev/ttyUSB*`。
