@@ -1,6 +1,6 @@
 {
-  "tag": "v3.30.3-ws2ch.8",
-  "version": "3.30.3-ws2ch.8",
+  "tag": "v3.30.3-ws2ch.9",
+  "version": "3.30.3-ws2ch.9",
   "board": "Waveshare ESP32-S3-CAN-2CH (and -2CH-U)",
   "fqbn": "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBoot=cdc,PSRAM=opi,LoopCore=1,EventsCore=1",
   "arduino_core": "esp32:esp32@3.3.12",
@@ -8,27 +8,27 @@
   "flash_size": "16MB",
   "app_partition": "0x10000 (3MB, dual OTA)",
   "files": {
-    "T2CAN-ws2ch-v3.30.3-ws2ch.8-en.app.bin": {
-      "bytes": 1908336,
-      "sha256": "39f39c8083b8a25b928edb86898ae65107178574ae01b94f191ba9da8d390f76",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.9-en.app.bin": {
+      "bytes": 1910688,
+      "sha256": "0c65a0fa88c453005a61ff32b93f890265bc769ea5240b86e891119d09c8ebc8",
       "purpose": "\u7f51\u9875 OTA / Upload firmware",
       "offset": "0x10000"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.8-en.factory.bin": {
-      "bytes": 1973872,
-      "sha256": "9998ec886e6dbfd054b8ccf528b6f81f8e0c593996b2f7ab909f291a07214cce",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.9-en.factory.bin": {
+      "bytes": 1976224,
+      "sha256": "fd83c120101d149c815c7169dd5752c6a5884d388fb6f26d978cffd60c5532b8",
       "purpose": "\u9996\u6b21\u70e7\u5f55\u6216\u6551\u7816 / First flash or recovery (0x0)",
       "offset": "0x0"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.8-zh.app.bin": {
-      "bytes": 1912272,
-      "sha256": "9fc7f086175809c7180c0368f3f584227406cf2399b5e14963dd21e594162547",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.9-zh.app.bin": {
+      "bytes": 1914672,
+      "sha256": "d511290ef88213ef2a9daad9dd5f235be862666e6b09301f0421368cd4112bef",
       "purpose": "\u7f51\u9875 OTA / Upload firmware",
       "offset": "0x10000"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.8-zh.factory.bin": {
-      "bytes": 1977808,
-      "sha256": "3501fda4b029ffc9ea8cc55d6812e205c2796b5579752d57ee08f068304b1c7c",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.9-zh.factory.bin": {
+      "bytes": 1980208,
+      "sha256": "ab0bcfe7e80b204f613e5454654d8146e3d921ff8ac4e9786931daa8d9f557a8",
       "purpose": "\u9996\u6b21\u70e7\u5f55\u6216\u6551\u7816 / First flash or recovery (0x0)",
       "offset": "0x0"
     }

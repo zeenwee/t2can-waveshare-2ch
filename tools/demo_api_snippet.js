@@ -103,8 +103,8 @@ let demoNapt=true;
     if(path.startsWith('/api/s3xy/device/action')){const device=s3xy.devices[Number(params.get('slot')||0)];if(device)device[params.get('gesture')+'Action']=params.get('action');return send({ok:true});}
     if(path.startsWith('/api/lab/driver-window/'))return send({ok:true,supported:model!==6&&topology===2,available:topology===2,pending:false,framesSent:0,requests:0,completed:0,txOk:0,txFail:0,blocked:0,availability:'READY',lastResult:'DEMO'});
     if(path==='/api/nag/h-profile/stats')return send({ok:true,config:{},presets:[],editable:true});
-    if(path==='/api/fwupdate/status')return send({current:'3.30.3-ws2ch.8 DEMO',repo:'HalfBilt/t2can-waveshare-2ch',auto:false,checked:true,latest:'v3.30.3-ws2ch.8',error:'',checkedAgeMs:65000,newer:false,autoInstallable:true,assetBytes:1896368,state:'idle',installTag:'',installError:'',installBytes:0,installTotal:0});
-    if(path==='/api/fwupdate/check')return send({ok:true,current:'3.30.3-ws2ch.8 DEMO',latest:'v3.30.3-ws2ch.8',newer:false,autoInstallable:true,error:''});
+    if(path==='/api/fwupdate/status')return send({current:'3.30.3-ws2ch.9 DEMO',repo:'HalfBilt/t2can-waveshare-2ch',auto:false,checked:true,latest:'v3.30.3-ws2ch.9',error:'',checkedAgeMs:65000,newer:false,autoInstallable:true,assetBytes:1896368,state:'idle',installTag:'',installError:'',installBytes:0,installTotal:0});
+    if(path==='/api/fwupdate/check')return send({ok:true,current:'3.30.3-ws2ch.9 DEMO',latest:'v3.30.3-ws2ch.9',newer:false,autoInstallable:true,error:''});
     if(path==='/api/fwupdate/auto')return send({ok:true,auto:true});
     if(path==='/api/fwupdate/install')return send({ok:false,error:'demo build: flashing is disabled'});
     if(path==='/api/ota/status')return send({ok:true,busy:false,state:'IDLE'});

@@ -1668,6 +1668,27 @@ static char wifiStaLastError[32] = "";
 // Set when the dashboard's scan interrupts the background probe, so the probe
 // can resume once the user's list has been served.
 static bool wifiStaProbeResume = false;
+// True while the dashboard's explicit scan owns the radio: the idle-park and
+// resume logic must not fight it for the few seconds the sweep takes.
+static bool wifiStaUiScanActive = false;
+static uint32_t wifiStaUiScanStartMs = 0;
+// AP stand-by policy. The dashboard AP and the uplink share one radio, so a
+// phone on the AP keeps the uplink from retuning and vice versa. Instead of
+// simply refusing to join while a phone is present, the module parks the AP
+// while the uplink is healthy and raises it again the moment the uplink drops
+// or after a power-up with no network. That gives the uplink a full, clean
+// radio, which is what makes it reconnect reliably.
+static bool wifiApParked = false;        // AP deliberately shut down
+static uint32_t wifiApParkAtMs = 0;      // idle time when the AP was parked
+static uint32_t wifiApResumeAfterMs = 0; // when to bring the AP back
+static uint8_t wifiApResumeTries = 0;
+static uint32_t wifiApClientSeenMs = 0;  // last time a phone was on the AP
+// One grace window per join round is enough to protect an open dashboard;
+// without the "used" flag a phone on the AP would defer joins forever.
+static bool wifiStaClientGraceUsed = false;
+// Park is on by default: it is the reliable mode for a car unit that lives on
+// a hotspot. Turning it off keeps the old always-on AP behaviour.
+static bool wifiApParkEnabled = true;
 
 static const uint8_t WIFI_STA_PROBE_SLICE_MS = 40u;
 static const uint32_t WIFI_STA_PROBE_GAP_IDLE_MS = 260u;
@@ -1705,6 +1726,16 @@ static const uint32_t WIFI_STA_HARD_FAIL_MS = 1500u;
 // leaves the AP beaconing before the first scan, but joins while the car is
 // still waking up.
 static const uint32_t WIFI_STA_FIRST_JOIN_DELAY_MS = 6000u;
+// Once the uplink is up and no phone is on the dashboard AP, the AP is parked
+// so the station owns the whole radio. A phone that appears during the park
+// window brings the AP back on the uplink's channel within a few seconds.
+static const uint32_t WIFI_AP_IDLE_PARK_MS = 20000u;
+// A failed parking attempt (AP refuses to come back) must never strand the
+// unit: the AP is retried on this schedule, then left alone.
+static const uint32_t WIFI_AP_RESUME_RETRY_MS = 5000u;
+// Grace window after a phone was last seen on the AP: joins/scans wait this out
+// so an open dashboard is not cut off mid-request.
+static const uint32_t WIFI_AP_CLIENT_GRACE_MS = 5000u;
 // ESP32-S3 has one radio: AP and STA must share a channel. Joining an uplink
 // while a phone is on the AP forces the AP onto the uplink's channel, and the
 // phone drops exactly when the user is mid-configuration. So joins are only
@@ -1785,6 +1816,61 @@ static bool wifiApReArm() {
   return wifiApStartOnce(fallbackSsid, String(T2CAN_AP_DEFAULT_PASSWORD), wifiApChannelUsed);
 }
 
+// Shut the dashboard AP down without touching the STA configuration. Mode is
+// dropped to WIFI_STA only while the uplink is actually joined, so the module
+// can never end up with no network at all.
+static void wifiApPark() {
+  if (wifiApParked) return;
+  if (WiFi.status() != WL_CONNECTED) return;
+  T2CAN_SERIAL_PRINTF("WiFi: AP idle, parking it so the uplink owns the radio "
+                      "(phone comes back in %u s)\n",
+                      (unsigned)(WIFI_AP_IDLE_PARK_MS / 1000u));
+  wifiApParked = true;
+  wifiApParkAtMs = millis();
+  wifiApResumeAfterMs = 0;
+  wifiApResumeTries = 0;
+  WiFi.softAPdisconnect(true);
+  delay(60);
+  WiFi.mode(WIFI_STA);
+  wifiStaForceNoSleep();
+  wifiApClientCount = 0;
+}
+
+// Bring the AP back. Used when the uplink drops, when the user asks for it, or
+// when the park window expires. Always falls back to the default name so a
+// corrupt stored SSID cannot leave the unit unreachable.
+static bool wifiApResume() {
+  if (!wifiApParked) return true;
+  wifiStaUiScanActive = false;
+  wifiStaUiScanStartMs = 0;
+  String ssid = wifiApActiveSsid;
+  String password = wifiApActivePassword;
+  if (!ssid.length() || !password.length()) wifiApLoadConfig(ssid, password);
+  T2CAN_SERIAL_PRINTF("WiFi: bringing the dashboard AP back (channel %u)\n",
+                      (unsigned)wifiApChannelUsed);
+  WiFi.mode(WIFI_AP_STA);
+  wifiStaForceNoSleep();
+  delay(60);
+  const bool ok = wifiApStartOnce(ssid, password, wifiApChannelUsed);
+  if (!ok) {
+    String fallbackSsid;
+    wifiApBuildDefaultSsid(fallbackSsid);
+    if (!wifiApStartOnce(fallbackSsid, String(T2CAN_AP_DEFAULT_PASSWORD),
+                         wifiApChannelUsed)) {
+      T2CAN_SERIAL_PRINTF("WiFi: AP resume failed (attempt %u)\n",
+                          (unsigned)(wifiApResumeTries + 1u));
+      if (wifiApResumeTries < 250u) wifiApResumeTries++;
+      wifiApResumeAfterMs = millis() + WIFI_AP_RESUME_RETRY_MS;
+      return false;
+    }
+  }
+  wifiApParked = false;
+  wifiApResumeAfterMs = 0;
+  wifiApResumeTries = 0;
+  wifiStaLastConnected = (WiFi.status() == WL_CONNECTED);
+  return true;
+}
+
 static void wifiStaService() {
   if (!wifiStaEnabled || !wifiStaActiveSsid.length()) {
     // No uplink configured at all: the AP is the only network, so the captive
@@ -1801,13 +1887,39 @@ static void wifiStaService() {
   // phone is not on.
   if (!wifiStaJoinInFlight) {
     const uint8_t apChannel = WiFi.channel();
+    // While the AP is parked WiFi.channel() is the uplink's channel; keeping it
+    // means the AP is raised directly on the right frequency later.
     if (apChannel >= 1 && apChannel <= 13) wifiApChannelUsed = apChannel;
   }
-  wifiApClientCount = WiFi.softAPgetStationNum();
+  wifiApClientCount = wifiApParked ? 0 : WiFi.softAPgetStationNum();
+  if (wifiApClientCount > 0) wifiApClientSeenMs = millis();
+  // Parked AP: either the window expired (raise it so a phone can always find
+  // the unit again) or the uplink dropped (it is the only way back in).
+  if (wifiApParked) {
+    if (!wifiApResumeAfterMs) wifiApResumeAfterMs = wifiApParkAtMs + WIFI_AP_IDLE_PARK_MS;
+    if (wifiStaUiScanActive) {
+      // A dashboard scan owns the radio and will restore the AP itself.
+    } else if (wifiStaUiScanStartMs &&
+               (uint32_t)(millis() - wifiStaUiScanStartMs) >= 12000u) {
+      // The scan never came back: stop waiting and reopen the AP so the unit
+      // is reachable again.
+      wifiStaUiScanStartMs = 0;
+      wifiApResume();
+    } else if (WiFi.status() != WL_CONNECTED) {
+      // The uplink is gone: the AP is the only way back in, so retry it until
+      // it starts. Retrying is bounded in time, not in count, because a unit
+      // with no AP and no uplink would be unreachable.
+      if (!wifiApResumeAfterMs || (int32_t)(millis() - wifiApResumeAfterMs) >= 0) {
+        wifiApResume();
+      }
+    } else if ((int32_t)(millis() - wifiApResumeAfterMs) >= 0) {
+      wifiApResume();
+    }
+  }
   // Nothing is associated and the AP does not even hold an address: the join
   // path left the radio unusable. Re-arm after a couple of consecutive polls
   // so a transient reading during a mode change is not acted on.
-  if (!wifiStaJoinInFlight && wifiApClientCount == 0 && wifiApLooksDown()) {
+  if (!wifiStaJoinInFlight && !wifiApParked && wifiApClientCount == 0 && wifiApLooksDown()) {
     if (wifiApHealthFails < 200u) wifiApHealthFails++;
     // Re-arm at most once every 30 s: enough to recover from a failed join
     // leaving the radio parked, cheap enough not to churn the driver.
@@ -1896,6 +2008,13 @@ static void wifiStaService() {
     wifiStaRetryAtMs = wifiStaNextAttemptMs;
     wifiStaStartMdnsOnce();
     wifiMdnsRebind();
+    // Uplink is healthy. Once nobody has been on the dashboard AP for a while,
+    // park it: the station then owns the full radio instead of sharing it with
+    // a beacon that no one is listening to.
+    if (wifiApParkEnabled && !wifiApParked && wifiApClientCount == 0 &&
+        (uint32_t)(millis() - wifiApClientSeenMs) >= WIFI_AP_IDLE_PARK_MS) {
+      wifiApPark();
+    }
     return;
   }
   if (wifiStaUplinkEverUp) {
@@ -1936,6 +2055,19 @@ static void wifiStaService() {
   wifiStaWaitLogged = false;
   wifiStaUserForced = false;
   wifiStaAttempts++;
+  // A phone on the AP is the normal case right after power-up (the dashboard
+  // is the only way in), so this must never block the join for good: that is
+  // how a unit ends up "saving works, but it never joins". Wait at most one
+  // short grace window per round, then fall through to the slice probe.
+  if (wifiApClientCount > 0 && !wifiStaClientGraceUsed &&
+      (uint32_t)(millis() - wifiApClientSeenMs) < WIFI_AP_CLIENT_GRACE_MS) {
+    wifiStaClientGraceUsed = true;
+    wifiStaNextAttemptMs = millis() + 1200u;
+    wifiStaRetryAtMs = wifiStaNextAttemptMs;
+    T2CAN_SERIAL_PRINTF("WiFi: phone on AP, one grace window before probing %s\n",
+                        wifiStaActiveSsid.c_str());
+    return;
+  }
   // Back off 10 s -> 20 s -> 40 s (then capped at 40 s). A parked attempt is
   // cheap because the AP stays up; too long a delay would make a hotspot that
   // appears late look "unreachable until reboot".
@@ -1943,15 +2075,17 @@ static void wifiStaService() {
   const uint32_t backoffMs = 10000u << (wifiStaFailCount - 1u);
   wifiStaNextAttemptMs = millis() + WIFI_STA_JOIN_TIMEOUT_MS + backoffMs;
   wifiStaRetryAtMs = wifiStaNextAttemptMs;
+  wifiStaClientGraceUsed = false;  // next round gets its own grace window
   T2CAN_SERIAL_PRINTF("WiFi: STA retry %u for SSID=%s\n",
                       (unsigned)wifiStaFailCount, wifiStaActiveSsid.c_str());
   if (pinnedJoin) {
     // No scan: the radio stays where it is, so a phone on the AP is not
     // dropped. This is what makes a power-up in the car behave like a plain
     // softAP instead of "connect, then vanish".
-    // Prompt=False keeps this call non-blocking: the esp32 core otherwise
-    // blocks inside WiFi.begin() until the association succeeds or fails,
-    // which would stall the web task (and the AP it serves).
+    // The last argument is "tryConnect", not "block". `false` merely stores the
+    // config and nothing ever joins, which is exactly how a build can sit at
+    // "saved, not joined" forever. This call only starts the association and
+    // returns; the state machine above polls the result.
     T2CAN_SERIAL_PRINTF("WiFi: joining %s on channel %u (known=%d, bssid=%d)\n",
                         wifiStaActiveSsid.c_str(), (unsigned)joinChannel,
                         (int)channelKnown, (int)wifiStaLastHitBssidValid);
@@ -1959,11 +2093,13 @@ static void wifiStaService() {
     if (wifiStaLastHitBssidValid) {
       // Pinning the BSSID matters on a multi-AP SSID (mesh / repeater): without
       // it the driver may keep hopping between radios of the same name.
+      WiFi.disconnect(false, false);
       WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str(),
-                 (int32_t)joinChannel, wifiStaLastHitBssid, false);
+                 (int32_t)joinChannel, wifiStaLastHitBssid, true);
     } else {
+      WiFi.disconnect(false, false);
       WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str(),
-                 (int32_t)joinChannel, nullptr, false);
+                 (int32_t)joinChannel, nullptr, true);
     }
     snprintf(wifiStaLastError, sizeof(wifiStaLastError), "%s", "connecting");
   } else {
@@ -2200,9 +2336,11 @@ static void wifiStaLoadConfig() {
   const String pass = p.getString("pass", "");
   const bool cleared = p.getBool("cleared", false);
   const bool napt = p.getBool(T2CAN_WIFI_NAPT_KEY, false);
+  const bool apPark = p.getBool("appark", true);
   p.end();
   wifiNaptEnabled = napt;
   wifiStaUserCleared = cleared;
+  wifiApParkEnabled = apPark;
   String ignored;
   if (!ssid.length()) {
     if (cleared) {
@@ -2310,14 +2448,15 @@ static bool wifiStaProbeStep() {
                               wifiStaActiveSsid.c_str(), (int)ch, bestRssi,
                               (int)hasBssid);
           wifiStaForceNoSleep();
-          // Non-blocking begin (prompt=false): a hit must not stall the web
-          // task while the radio associates.
+          // tryConnect=true actually starts the association; the call itself
+          // returns immediately and the service loop polls the result.
+          WiFi.disconnect(false, false);
           if (hasBssid) {
             WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str(),
-                       ch, wifiStaLastHitBssid, false);
+                       ch, wifiStaLastHitBssid, true);
           } else {
             WiFi.begin(wifiStaActiveSsid.c_str(), wifiStaActivePassword.c_str(),
-                       ch, nullptr, false);
+                       ch, nullptr, true);
           }
           snprintf(wifiStaLastError, sizeof(wifiStaLastError), "%s", "connecting");
           wifiStaJoinInFlight = true;
@@ -2424,6 +2563,10 @@ static void wifiStaApply(bool enabled, const String &ssid, const String &pass) {
   // The user just pressed "connect": honour it once even if this phone is on
   // the AP. Every background retry afterwards waits for the AP to be empty.
   wifiStaUserForced = true;
+  // A join attempt retunes the radio; the AP must be present so the user can
+  // keep watching the result. Undo any idle park first.
+  if (wifiApParked) wifiApResume();
+  wifiApClientSeenMs = millis();
   wifiStaBegin();
 }
 
@@ -2529,6 +2672,10 @@ static String wifiApStatusJson() {
   jw.u32("apChannel", (uint32_t)wifiApChannelUsed);
   jw.boolean("staJoinInFlight", wifiStaJoinInFlight);
   jw.boolean("staWaitForApIdle", wifiApClientCount > 0 && !wifiStaJoinInFlight);
+  // Idle-AP policy: `apParked` is true while the AP is deliberately down and
+  // the uplink owns the radio; `apPark` is the user preference.
+  jw.boolean("apParked", wifiApParked);
+  jw.boolean("apPark", wifiApParkEnabled);
   // Relay state. `napt` is the user toggle; `relay` is whether forwarding is
   // actually live right now (toggle on AND an uplink is joined).
   jw.boolean("napt", wifiNaptEnabled);
@@ -2664,6 +2811,8 @@ static void httpWifiStatus() {
 // the ESP32-S3 radio can join.
 static void httpWifiScan() {
   server.sendHeader("Cache-Control", "no-store");
+  // The user is actively managing Wi-Fi: make sure the AP is there first.
+  if (wifiApParked) wifiApResume();
   const int n = WiFi.scanComplete();
   if (n == WIFI_SCAN_RUNNING) {
     server.send(200, "application/json",
@@ -2678,6 +2827,23 @@ static void httpWifiScan() {
     wifiStaProbeResume = wifiStaProbing;
     wifiStaProbing = false;
     wifiStaProbeWaiting = false;
+    // A phone is almost always the client asking for this list. Dismissing it
+    // would make the button a dead end ("you are connected, so no scan"), so
+    // the AP is stopped for the few seconds the sweep needs and brought back
+    // automatically once the result has been served.
+    const bool phoneWasOnAp = (WiFi.softAPgetStationNum() > 0);
+    if (phoneWasOnAp) {
+      wifiApParked = true;
+      wifiApParkAtMs = millis();
+      wifiApResumeAfterMs = 0;
+      wifiApResumeTries = 0;
+      wifiStaUiScanActive = true;
+      wifiStaUiScanStartMs = millis();
+      WiFi.softAPdisconnect(true);
+      delay(60);
+      WiFi.mode(WIFI_STA);
+      wifiApClientCount = 0;
+    }
     wifiStaForceNoSleep();
     const int started = WiFi.scanNetworks(true, true, false);
     server.send(200, "application/json",
@@ -2724,6 +2890,11 @@ static void httpWifiScan() {
   jw.raw("networks", nets);
   jw.finish();
   WiFi.scanDelete();
+  // The phone dropped for the sweep: raise the AP before answering, so the
+  // client can reconnect immediately and the list is waiting for it.
+  if (wifiApParked) wifiApResume();
+  wifiStaUiScanActive = false;
+  wifiStaUiScanStartMs = 0;
   if (wifiStaProbeResume) {
     wifiStaProbeResume = false;
     wifiStaProbeBegin();
@@ -2800,6 +2971,34 @@ static void httpWifiNaptApply() {
   T2CAN_SERIAL_PRINTF("WiFi: NAPT requested %s\n", on ? "on" : "off");
 }
 
+// POST /api/wifi/ap/park?on=0|1 — whether an idle dashboard AP is shut down
+// once the uplink is healthy. On (default) = the uplink owns the radio while
+// nobody is using the AP; off = the AP is always beaconing.
+static void httpWifiApParkApply() {
+  const bool on = !(server.hasArg("on") &&
+                    (server.arg("on") == "0" || server.arg("on") == "false"));
+  Preferences p;
+  bool ok = false;
+  if (p.begin(T2CAN_WIFI_STA_NS, false)) {
+    ok = p.putBool("appark", on) == 1u;
+    p.end();
+  }
+  if (!ok) {
+    server.send(500, "application/json", "{\"ok\":false,\"error\":\"NVS write failed\"}");
+    return;
+  }
+  wifiApParkEnabled = on;
+  if (!on && wifiApParked) wifiApResume();
+  String j;
+  j.reserve(80);
+  JsonWriterArduino jw(j);
+  jw.boolean("ok", true);
+  jw.boolean("apPark", on);
+  jw.finish();
+  server.send(200, "application/json", j);
+  T2CAN_SERIAL_PRINTF("WiFi: idle AP park %s\n", on ? "on" : "off");
+}
+
 static void httpWifiStaClear() {
   const bool ok = wifiStaPersistConfig(false, "", "");
   if (!ok) {
@@ -2852,6 +3051,11 @@ static void httpWifiApply() {
 
   // Only the SoftAP is recycled. CAN, BLE and the MCU remain running.
   delay(450);  // allow the HTTP response to leave before the client is dropped
+  // The user is editing the AP right now, so it must exist regardless of the
+  // idle-park policy.
+  wifiApParked = false;
+  wifiApResumeAfterMs = 0;
+  wifiApClientSeenMs = millis();
   const bool ok = wifiApActivate(ssid, password, true);
   T2CAN_SERIAL_PRINTF("WiFi: AP config apply %s · SSID=%s IP=%s\n",
                 ok ? "OK" : "FAILED", wifiApActiveSsid.c_str(), WiFi.softAPIP().toString().c_str());
@@ -7063,6 +7267,7 @@ static void webTask(void *arg) {
   server.on("/api/wifi/sta/apply", HTTP_POST, httpWifiStaApply);
   server.on("/api/wifi/sta/clear", HTTP_POST, httpWifiStaClear);
   server.on("/api/wifi/sta/napt", HTTP_POST, httpWifiNaptApply);
+  server.on("/api/wifi/ap/park", HTTP_POST, httpWifiApParkApply);
   server.on("/api/fwupdate/status", HTTP_GET, httpFwUpdateStatus);
   server.on("/api/fwupdate/check", HTTP_POST, httpFwUpdateCheck);
   server.on("/api/fwupdate/auto", HTTP_POST, httpFwUpdateAuto);
