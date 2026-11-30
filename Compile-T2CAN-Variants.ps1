@@ -76,6 +76,11 @@ shutil.copytree(project, staged, ignore=ignore)
 if language == 'zh-CN':
     shutil.copyfile(project / 'zh-CN/dashboard_source_zh-CN.html', staged / 'dashboard_source.html')
 subprocess.run([sys.executable, str(staged / 'tools/build_dashboard.py')], check=True)
+# The updater picks its release asset by language. Without this the EN build
+# keeps the header default ("zh") and would install the Chinese image.
+suffix = 'zh' if language == 'zh-CN' else 'en'
+(staged / 'fw_lang.h').write_text(
+    '#pragma once\n#define FW_LANG_SUFFIX "%s"\n' % suffix, encoding='utf-8')
 print(staged)
 '@
 
