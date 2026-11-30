@@ -98,6 +98,36 @@ Requires Arduino CLI 1.5+, `esp32:esp32@3.3.12`, `autowp-mcp2515@1.3.1`, Python 
 
 Upstream `LICENSE.txt` and disclaimer are kept; the whole repository stays GPL-3.0.
 
+## Disclaimer and scope
+
+This project is an open technical effort for **CAN bus protocol research, embedded development
+study and bench validation**. Source, firmware, documentation and the web installer are provided
+"AS IS", without warranty of any kind, express or implied, including merchantability, fitness for a
+particular purpose and non-infringement.
+
+1. **Scope.** Closed courses, test benches, offline environments, or study on a vehicle you own.
+2. **Prohibited use.** Not for public roads, highways, or any situation that could endanger people
+   or property; not for commercial fleets, rental, test-drive, car-sharing or third-party vehicles.
+3. **Not a cracking tool.** This is a protocol-research and interoperability tool. It does not
+   provide or endorse circumvention of manufacturer security controls, paid feature licensing,
+   regional restrictions or regulatory requirements, and offers no paid unlocking or retrofit
+   service.
+4. **Safety-critical systems.** Driver assistance and vehicle control are safety-critical. Any
+   non-OEM frame injection can put a system into a state the manufacturer never validated.
+   Accidents, injury, property damage, voided warranty, inspection or insurance disputes are the
+   user's responsibility.
+5. **Compliance.** You are responsible for local law, radio and EMC rules, and the manufacturer's
+   service and warranty terms. This project makes no compliance determination and is not legal
+   advice.
+6. **Liability.** To the maximum extent permitted by law, authors and contributors accept no
+   liability for direct, indirect, incidental, special or consequential damages. Back up your
+   partitions and NVS, and confirm you can roll back, before flashing.
+7. **Trademarks.** Tesla, Model 3/Y/S/X, Autopilot and FSD are trademarks of their respective
+   owners. This project is not affiliated with, authorised, sponsored or endorsed by Tesla, Inc.
+
+Rights holders who believe content here infringes their rights may open an issue; we will review
+and act promptly.
+
 ## Not verified
 
 Nothing here has been validated on a real car. CAN timing, task priorities and the
