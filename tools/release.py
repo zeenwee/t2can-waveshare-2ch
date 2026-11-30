@@ -53,22 +53,6 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run([str(c) for c in cmd], check=True, text=True, **kw)
 
 
-def dashboard_variants() -> dict[str, Path]:
-    """Regenerate index_html.h per language into a temp dir, leave sources alone."""
-    out = Path(tempfile.mkdtemp(prefix="t2can-dash-"))
-    en_src = (ROOT / "dashboard_source.html").read_text(encoding="utf-8")
-    zh_src = (ROOT / "zh-CN" / "dashboard_source_zh-CN.html").read_text(encoding="utf-8")
-    original = ROOT / "dashboard_source.html"
-    backend = original.read_bytes()
-    try:
-        for name, text in (("en", en_src), ("zh-CN", zh_src)):
-            original.write_text(text, encoding="utf-8", newline="\n")
-            run([sys.executable, BUILD], cwd=ROOT)
-            dest = out / f"index_html_{name}.h"
-            shutil.copyfile(ROOT / "index_html.h", dest)
-    finally:
-        original.write_bytes(backend)
-    return {"en": out / "index_html_en.h", "zh-CN": out / "index_html_zh-CN.h"}
 # Both languages are built straight from their own source file. Nothing in the
 # repository is rewritten, so a failed run cannot leave dashboard_source.html
 # holding the other language (which used to silently produce a ZH image with an
@@ -173,7 +157,7 @@ REQUIRED_STRINGS = (
     b"webLoopMaxGapMs",          # web task loop-health diagnostics
     b"/api/fwupdate/status",     # update-check route registered
     b"too many redirects",       # release-asset redirect chain is followed
-    b"v3.30.3-ws2ch.4",          # this release's version string
+    f"v{VERSION}".encode(),      # this release's version string
 )
 
 
